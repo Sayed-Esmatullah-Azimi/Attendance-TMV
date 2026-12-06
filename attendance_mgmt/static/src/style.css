@@ -1,0 +1,7 @@
+@import "tailwindcss";
+
+@source "../../templates/**/*.html";
+@source "../../attendance/templates/**/*.html";
+@source "../../polls/templates/**/*.html";
+
+@import "../css/style.css";

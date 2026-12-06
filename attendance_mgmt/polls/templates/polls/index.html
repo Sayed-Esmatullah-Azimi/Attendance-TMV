@@ -1,0 +1,341 @@
+{% extends 'base.html' %}
+{% block content %}
+<div class="page-header">
+    <div>
+        <p class="eyebrow">Scheduled operations</p>
+        <h2 class="page-title">Auto Fetch Logs</h2>
+        <p class="page-subtitle">Latest auto-fetch status for every device. Times display in Asia/Kabul.</p>
+    </div>
+    <div class="action-group">
+        <a class="btn btn-secondary" href="/polls/">Refresh</a>
+        <a class="btn btn-secondary" href="/admin/">Dashboard</a>
+    </div>
+</div>
+
+<section class="stat-grid" aria-label="Auto fetch device status summary">
+    <article class="stat-card">
+        <span class="stat-label">Devices Listed</span>
+        <strong>{{ summary.device_status_total }}</strong>
+        <span class="stat-caption">One latest row per device</span>
+    </article>
+    <article class="stat-card">
+        <span class="stat-label">Fetched</span>
+        <strong>{{ summary.success }}</strong>
+        <span class="stat-caption">Latest successful statuses</span>
+    </article>
+    <article class="stat-card">
+        <span class="stat-label">Failed</span>
+        <strong>{{ summary.failed }}</strong>
+        <span class="stat-caption">Failed or timeout statuses</span>
+    </article>
+    <article class="stat-card">
+        <span class="stat-label">Active</span>
+        <strong>{{ summary.active }}</strong>
+        <span class="stat-caption">Connecting or fetching now</span>
+    </article>
+</section>
+
+{% if latest_run %}
+    <section class="section-card compact-section">
+        <div class="section-header">
+            <div>
+                <h3>Latest Run Summary</h3>
+                <p>{{ latest_run.schedule.name }} ran at {{ latest_run.started_at|date:"Y-m-d H:i" }} Kabul Time for {{ latest_run.fetch_start_date|date:"Y-m-d" }} to {{ latest_run.fetch_end_date|date:"Y-m-d" }} Kabul dates.</p>
+            </div>
+            <span class="summary">{{ latest_run.success_count }} success / {{ latest_run.failed_count }} failed</span>
+        </div>
+    </section>
+{% endif %}
+
+<section class="section-card device-log-section">
+    <div class="section-header">
+        <div>
+            <h3>Device-Level Logs</h3>
+            <p>Auto Fetch timing and interval are managed through Windows Task Scheduler. Each execution automatically fetches attendance for yesterday and today in Kabul time.</p>
+        </div>
+    </div>
+
+    <form class="toolbar status-toolbar device-log-toolbar" method="get">
+        {% csrf_token %}
+        <label class="form-field device-log-search-field">
+            <span>Search</span>
+            <input type="search" data-device-log-search placeholder="Device, IP, status, or message">
+        </label>
+        <label class="form-field">
+            <span>Date</span>
+            <input type="date" name="date" value="{{ selected.date }}">
+        </label>
+        <label class="form-field">
+            <span>Device</span>
+            <select name="device">
+                <option value="">All devices</option>
+                {% for device in devices %}
+                    <option value="{{ device.id }}" {% if selected.device == device.id|stringformat:"s" %}selected{% endif %}>{{ device.name }}</option>
+                {% endfor %}
+            </select>
+        </label>
+        <label class="form-field">
+            <span>Status</span>
+            <select name="status">
+                <option value="">All statuses</option>
+                {% for value, label in status_choices %}
+                    <option value="{{ value }}" {% if selected.status == value %}selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+            </select>
+        </label>
+        <div class="toolbar-actions">
+            <button type="submit">Apply Filters</button>
+            <a class="btn btn-secondary" href="/polls/">Reset</a>
+        </div>
+    </form>
+
+    <div class="device-log-summary">
+        <span class="summary">{{ summary.device_status_total }} devices</span>
+        <span class="summary">{{ summary.success }} fetched</span>
+        <span class="summary">{{ summary.failed }} failed</span>
+        <span class="summary">{{ summary.active }} running</span>
+        <span class="summary">{{ summary.skipped }} skipped</span>
+    </div>
+
+    {% if status_rows %}
+        <div class="table-wrap device-log-table-wrap" role="region" aria-label="Device-level auto fetch logs" tabindex="0">
+            <table class="device-log-table">
+                <thead>
+                    <tr>
+                        <th>No</th>
+                        <th>Device Name</th>
+                        <th>IP Address</th>
+                        <th>Status Flow</th>
+                        <th>Final Status</th>
+                        <th>Last Attempt<br><span class="muted-text">Kabul Time</span></th>
+                        <th>Last Success<br><span class="muted-text">Kabul Time</span></th>
+                        <th>Records</th>
+                        <th>Message / Error Reason</th>
+                        <th>Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for row in status_rows %}
+                        <tr data-device-log-row data-device-id="{{ row.device.id }}" data-search="{{ row.device.name }} {{ row.device.ip }} {{ row.run_name }} {{ row.final_status }} {{ row.message }}">
+                            <td><span class="serial-badge">{{ forloop.counter }}</span></td>
+                            <td>
+                                <div class="device-log-device">
+                                    <strong>{{ row.device.name }}</strong>
+                                </div>
+                            </td>
+                            <td><span class="ip-address">{{ row.device.ip }}</span></td>
+                            <td>
+                                <div class="status-flow">
+                                    <span class="status-badge is-{{ row.connection_status }}" data-status-field="connection">{{ row.connection_status|title }}</span>
+                                    <span class="status-badge is-{{ row.fetch_status }}" data-status-field="fetch">{{ row.fetch_status|title }}</span>
+                                    <span class="status-badge is-{{ row.disconnect_status }}" data-status-field="disconnect">{{ row.disconnect_status|title }}</span>
+                                </div>
+                            </td>
+                            <td><span class="status-badge status-badge-strong is-{{ row.final_status }}" data-status-field="final">{{ row.final_label }}</span></td>
+                            <td>
+                                <div class="date-stack" data-field="last-attempt">
+                                    {% if row.last_attempt_at %}
+                                        <strong>{{ row.last_attempt_at|date:"Y-m-d" }}</strong>
+                                        <span>{{ row.last_attempt_at|date:"H:i:s" }} Kabul Time</span>
+                                    {% else %}
+                                        <span class="muted-text">Not run yet</span>
+                                    {% endif %}
+                                </div>
+                            </td>
+                            <td>
+                                <div class="date-stack" data-field="last-success">
+                                    {% if row.last_success_at %}
+                                        <strong>{{ row.last_success_at|date:"Y-m-d" }}</strong>
+                                        <span>{{ row.last_success_at|date:"H:i:s" }} Kabul Time</span>
+                                    {% else %}
+                                        <span class="muted-text">No success yet</span>
+                                    {% endif %}
+                                </div>
+                            </td>
+                            <td data-field="records">{{ row.records_fetched_count }}</td>
+                            <td>
+                                <div class="message-cell" data-field="message">
+                                    {{ row.message|default:"Ready for next scheduled run."|truncatechars:160 }}
+                                </div>
+                            </td>
+                            <td>
+                                <div class="retry-actions" data-field="actions">
+                                    {% if row.can_retry_again %}
+                                        <button type="button" class="btn btn-sm retry-btn retry-connect-fetch" data-retry-action="connect-fetch" title="Connect, fetch attendance, sync CMS, and disconnect for this device only">
+                                            <span class="retry-btn-label">Connect &amp; Fetch Again</span>
+                                            <span class="retry-spinner" hidden></span>
+                                        </button>
+                                    {% endif %}
+                                    {% if row.is_running %}
+                                        <button type="button" class="btn btn-sm retry-btn" disabled title="Retry is disabled while this device is running">Running</button>
+                                    {% endif %}
+                                    {% if not row.can_retry_again and not row.is_running %}
+                                        <span class="muted-text">No retry</span>
+                                    {% endif %}
+                                </div>
+                            </td>
+                        </tr>
+                    {% endfor %}
+                    <tr data-device-log-empty hidden>
+                        <td colspan="10">No device-level logs match the search text.</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+    {% else %}
+        <div class="empty-state">No devices match the selected latest-status filters.</div>
+    {% endif %}
+</section>
+
+<script>
+    document.addEventListener("DOMContentLoaded", () => {
+        const searchInput = document.querySelector("[data-device-log-search]");
+        const rows = Array.from(document.querySelectorAll("[data-device-log-row]"));
+        const emptyRow = document.querySelector("[data-device-log-empty]");
+        const csrfInput = document.querySelector("[name=csrfmiddlewaretoken]");
+
+        function notify(icon, title) {
+            if (window.appNotify) {
+                window.appNotify(icon, title);
+            }
+        }
+
+        function setButtonLoading(button, isLoading) {
+            const label = button.querySelector(".retry-btn-label");
+            const spinner = button.querySelector(".retry-spinner");
+            button.disabled = isLoading;
+            button.setAttribute("aria-busy", isLoading ? "true" : "false");
+            if (label) {
+                label.hidden = isLoading;
+            }
+            if (spinner) {
+                spinner.hidden = !isLoading;
+            }
+        }
+
+        function setBadge(row, field, status, label) {
+            const badge = row.querySelector(`[data-status-field="${field}"]`);
+            if (!badge) {
+                return;
+            }
+            badge.className = `status-badge ${field === "final" ? "status-badge-strong " : ""}is-${status}`;
+            badge.textContent = label;
+        }
+
+        function renderActions(row, data) {
+            const actions = row.querySelector('[data-field="actions"]');
+            if (!actions) {
+                return;
+            }
+
+            if (data.is_running) {
+                actions.innerHTML = '<button type="button" class="btn btn-sm retry-btn" disabled title="Retry is disabled while this device is running">Running</button>';
+                return;
+            }
+
+            if (data.can_retry_again) {
+                actions.innerHTML = '<button type="button" class="btn btn-sm retry-btn retry-connect-fetch" data-retry-action="connect-fetch" title="Connect, fetch attendance, sync CMS, and disconnect for this device only"><span class="retry-btn-label">Connect &amp; Fetch Again</span><span class="retry-spinner" hidden></span></button>';
+                return;
+            }
+
+            actions.innerHTML = '<span class="muted-text">No retry</span>';
+        }
+
+        function updateRow(row, data) {
+            setBadge(row, "connection", data.connection_status, data.connection_label);
+            setBadge(row, "fetch", data.fetch_status, data.fetch_label);
+            setBadge(row, "disconnect", data.disconnect_status, data.disconnect_label);
+            setBadge(row, "final", data.final_status, data.final_label);
+
+            const lastAttempt = row.querySelector('[data-field="last-attempt"]');
+            if (lastAttempt) {
+                if (data.last_attempt_date) {
+                    lastAttempt.innerHTML = `<strong>${data.last_attempt_date}</strong><span>${data.last_attempt_time} Kabul Time</span>`;
+                } else {
+                    lastAttempt.innerHTML = '<span class="muted-text">Not run yet</span>';
+                }
+            }
+
+            const lastSuccess = row.querySelector('[data-field="last-success"]');
+            if (lastSuccess) {
+                if (data.last_success_date) {
+                    lastSuccess.innerHTML = `<strong>${data.last_success_date}</strong><span>${data.last_success_time} Kabul Time</span>`;
+                } else {
+                    lastSuccess.innerHTML = '<span class="muted-text">No success yet</span>';
+                }
+            }
+
+            const records = row.querySelector('[data-field="records"]');
+            if (records) {
+                records.textContent = data.records_fetched_count;
+            }
+
+            const message = row.querySelector('[data-field="message"]');
+            if (message) {
+                message.textContent = data.message;
+            }
+
+            row.dataset.search = `${row.dataset.search} ${data.connection_label} ${data.fetch_label} ${data.final_label} ${data.message}`;
+            renderActions(row, data);
+        }
+
+        if (searchInput && rows.length) {
+            searchInput.addEventListener("input", () => {
+                const query = searchInput.value.trim().toLowerCase();
+                let visibleCount = 0;
+
+                rows.forEach((row) => {
+                    const matches = !query || row.dataset.search.toLowerCase().includes(query);
+                    row.hidden = !matches;
+                    if (matches) {
+                        visibleCount += 1;
+                    }
+                });
+
+                if (emptyRow) {
+                    emptyRow.hidden = visibleCount !== 0;
+                }
+            });
+        }
+
+        document.addEventListener("click", async (event) => {
+            const button = event.target.closest("[data-retry-action]");
+            if (!button) {
+                return;
+            }
+
+            const row = button.closest("[data-device-log-row]");
+            const deviceId = row?.dataset.deviceId;
+            if (!row || !deviceId || !csrfInput) {
+                return;
+            }
+
+            const url = `/polls/retry-connect-fetch/${deviceId}/`;
+
+            setButtonLoading(button, true);
+            notify("info", "Connecting and fetching attendance...");
+
+            try {
+                const response = await fetch(url, {
+                    method: "POST",
+                    headers: {
+                        "X-CSRFToken": csrfInput.value,
+                        "X-Requested-With": "XMLHttpRequest",
+                    },
+                });
+                const data = await response.json();
+                if (data.device_id) {
+                    updateRow(row, data);
+                }
+                if (!response.ok || !data.success) {
+                    throw new Error(data.message || "Retry failed.");
+                }
+                notify("success", data.message || "Retry completed successfully.");
+            } catch (error) {
+                notify("error", error.message || "Retry failed.");
+                setButtonLoading(button, false);
+            }
+        });
+    });
+</script>
+{% endblock %}

@@ -1,0 +1,387 @@
+{% extends 'base.html' %}
+
+{% block content %}
+    <div class="page-header">
+        <div>
+            <p class="eyebrow">Device management</p>
+            <h2 class="page-title">Devices List</h2>
+            <p class="page-subtitle">Connect devices, fetch attendance, and monitor every device from one place.</p>
+        </div>
+        <a class="btn btn-secondary" href="/admin">Admin Dashboard</a>
+    </div>
+
+    {% if device_list %}
+        <div class="stat-grid">
+            <div class="stat-card">
+                <span class="stat-label">Total Devices</span>
+                <strong>{{ device_list|length }}</strong>
+                <span class="stat-caption">Registered biometric devices</span>
+            </div>
+            <div class="stat-card">
+                <span class="stat-label">Connection Check</span>
+                <strong id="connected-devices-count">0</strong>
+                <span class="stat-caption">Connected during this session</span>
+            </div>
+            <div class="stat-card">
+                <span class="stat-label">Fetch Results</span>
+                <strong id="successful-fetch-count">0</strong>
+                <span class="stat-caption">Successful fetches this session</span>
+            </div>
+        </div>
+
+        <div class="toolbar">
+            {% csrf_token %}
+            <div class="form-field">
+                <label for="all_start_date">Start Date</label>
+                <input type="date" name="start_date" id="all_start_date" max="{{ today|date:'Y-m-d' }}" required>
+            </div>
+            <div class="form-field">
+                <label for="all_end_date">End Date</label>
+                <input type="date" name="end_date" id="all_end_date" max="{{ today|date:'Y-m-d' }}" required>
+            </div>
+            <div class="toolbar-actions">
+                <button id="all-connect" type="button">All Connect</button>
+                <button id="fetch-all" type="button" class="btn-success">Fetch All</button>
+            </div>
+            <div class="summary-group" aria-live="polite">
+                <span id="all-connect-summary" class="summary"></span>
+                <span id="fetch-all-summary" class="summary"></span>
+            </div>
+        </div>
+
+        <div class="section-card">
+            <div class="section-header">
+                <div>
+                    <h3>Device Directory</h3>
+                    <p>Review device access details and run connection or attendance actions.</p>
+                </div>
+            </div>
+        <div class="table-wrap" role="region" aria-label="Device directory" tabindex="0">
+            <table>
+                <thead>
+                <tr>
+                    <th class="th">No.</th>
+                    <th class="th">Name</th>
+                    <th class="th">IP</th>
+                    <th class="th">Password</th>
+                    <th class="th">Connection</th>
+                    <th class="th">Status</th>
+                    <th class="th">Action</th>
+                </tr>
+                </thead>
+                <tbody>
+                {% for device in device_list %}
+                    <tr id="device" data-device-row data-device-id="{{ device.id }}" data-device-name="{{ device.name }}">
+                        <td><span class="serial-badge">{{ forloop.counter }}</span></td>
+                        <td><strong>{{ device.name }}</strong></td>
+                        <td>{{ device.ip }}</td>
+                        <td>{{ device.password }}</td>
+                        <td class="status-cell">
+                            <span class="device-status" data-connect-status>
+                                <span class="status-dot"></span>
+                                <span data-connect-status-text>Waiting</span>
+                            </span>
+                        </td>
+                        <td class="status-cell">
+                            <span class="device-status" data-status>
+                                <span class="status-dot"></span>
+                                <span data-status-text>Waiting</span>
+                            </span>
+                        </td>
+                        <td>
+                            <div class="action-group">
+                                <a href="/fetch-attendance/{{ device.id }}" class="btn btn-sm">Fetch Attendance</a>
+                                <button type="button" class="again-connect btn-sm" data-again-connect>Again Connect</button>
+                                <button type="button" class="again-fetch btn-sm" data-again-fetch>Again Fetch</button>
+                            </div>
+                        </td>
+                    </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        </div>
+    {% else %}
+        <div class="empty-state">No devices are available.</div>
+    {% endif %}
+
+    <script>
+        const allConnectButton = document.getElementById("all-connect");
+        const connectSummary = document.getElementById("all-connect-summary");
+        const fetchAllButton = document.getElementById("fetch-all");
+        const summary = document.getElementById("fetch-all-summary");
+        const startDate = document.getElementById("all_start_date");
+        const endDate = document.getElementById("all_end_date");
+        const csrfToken = document.querySelector("[name=csrfmiddlewaretoken]")?.value;
+        const apiUser = "{{ api_user.username|default:''|escapejs }}";
+        const apiPassword = "{{ api_user.password|default:''|escapejs }}";
+        let allConnectRunning = false;
+        let fetchAllRunning = false;
+
+        function setConnectionStatus(row, state, message) {
+            const status = row.querySelector("[data-connect-status]");
+            const againConnect = row.querySelector("[data-again-connect]");
+
+            status.className = "device-status";
+            status.title = "";
+            againConnect.style.display = "none";
+
+            if (state === "waiting") {
+                status.innerHTML = '<span class="status-dot"></span><span data-connect-status-text>Waiting</span>';
+            } else if (state === "checking") {
+                status.innerHTML = '<span class="status-spinner"></span><span data-connect-status-text>Checking</span>';
+            } else if (state === "connected") {
+                status.classList.add("success");
+                status.innerHTML = '<span>&#10003;</span><span data-connect-status-text>Connected</span>';
+            } else if (state === "failed") {
+                status.classList.add("failed");
+                status.innerHTML = '<span>&#10007;</span><span data-connect-status-text>Failed</span>';
+                status.title = message || "";
+                againConnect.disabled = allConnectRunning;
+                againConnect.style.display = "inline-block";
+            }
+        }
+
+        function setRowStatus(row, state, message) {
+            const status = row.querySelector("[data-status]");
+            const againFetch = row.querySelector("[data-again-fetch]");
+
+            status.className = "device-status";
+            againFetch.style.display = "none";
+
+            if (state === "waiting") {
+                status.innerHTML = '<span class="status-dot"></span><span data-status-text>Waiting</span>';
+            } else if (state === "fetching") {
+                status.innerHTML = '<span class="status-spinner"></span><span data-status-text>Fetching</span>';
+            } else if (state === "success") {
+                status.classList.add("success");
+                status.innerHTML = '<span>&#10003;</span><span data-status-text>Success</span>';
+            } else if (state === "failed") {
+                status.classList.add("failed");
+                status.innerHTML = '<span>&#10007;</span><span data-status-text>Failed</span>';
+                status.title = message || "";
+                againFetch.disabled = fetchAllRunning;
+                againFetch.style.display = "inline-block";
+            }
+        }
+
+        async function checkDeviceConnection(row) {
+            const formData = new FormData();
+            formData.append("csrfmiddlewaretoken", csrfToken);
+            formData.append("device", row.dataset.deviceId);
+
+            const response = await fetch("/check-connection/", {
+                method: "POST",
+                body: formData,
+            });
+            const result = await response.json().catch(() => ({}));
+            if (!response.ok || !result.success) {
+                throw new Error(result.message || result.error || "Failed to connect to device.");
+            }
+
+            return result;
+        }
+
+        async function processConnectionRow(row) {
+            setConnectionStatus(row, "checking");
+            try {
+                await checkDeviceConnection(row);
+                setConnectionStatus(row, "connected");
+                return true;
+            } catch (error) {
+                console.error(error);
+                setConnectionStatus(row, "failed", error.message);
+                return false;
+            }
+        }
+
+        async function fetchDevice(row) {
+            const formData = new FormData();
+            formData.append("csrfmiddlewaretoken", csrfToken);
+            formData.append("device", row.dataset.deviceId);
+            formData.append("start_date", startDate.value);
+            formData.append("end_date", endDate.value);
+
+            const response = await fetch("/fetch-attendance/", {
+                method: "POST",
+                body: formData,
+            });
+            const result = await response.json().catch(() => ({}));
+            if (!response.ok || !result.success) {
+                throw new Error(result.message || result.error || "Failed to fetch attendance logs.");
+            }
+
+            if (!apiUser || !apiPassword) {
+                throw new Error("CMS API user is not configured.");
+            }
+
+            const tokenResponse = await fetch("https://cms.afganturkmaarif.org/api/token", {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                },
+                body: JSON.stringify({
+                    email: apiUser,
+                    password: apiPassword,
+                }),
+            });
+            if (!tokenResponse.ok) {
+                throw new Error("Failed to authenticate with CMS.");
+            }
+
+            const token = await tokenResponse.text();
+            const attendanceResponse = await fetch("https://cms.afganturkmaarif.org/api/store/logs/", {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    "Authorization": `Bearer ${token}`
+                },
+                body: JSON.stringify({
+                    attendance_logs: result.attendance_logs,
+                    start_date: startDate.value,
+                    end_date: endDate.value,
+                    branch: row.dataset.deviceName,
+                }),
+            });
+            if (!attendanceResponse.ok) {
+                throw new Error("Failed to save attendance logs to CMS.");
+            }
+
+            return result;
+        }
+
+        async function processRow(row) {
+            setRowStatus(row, "fetching");
+            try {
+                await fetchDevice(row);
+                setRowStatus(row, "success");
+                return true;
+            } catch (error) {
+                console.error(error);
+                setRowStatus(row, "failed", error.message);
+                return false;
+            }
+        }
+
+        document.querySelectorAll("[data-again-connect]").forEach((button) => {
+            button.addEventListener("click", async function() {
+                const row = this.closest("[data-device-row]");
+                this.disabled = true;
+                window.appNotify("info", `Checking ${row.dataset.deviceName}...`);
+                const connected = await processConnectionRow(row);
+                window.appNotify(
+                    connected ? "success" : "error",
+                    connected ? "Device connected successfully." : "Unable to connect to the device."
+                );
+                this.disabled = false;
+            });
+        });
+
+        document.querySelectorAll("[data-again-fetch]").forEach((button) => {
+            button.addEventListener("click", async function() {
+                if (!startDate.value || !endDate.value) {
+                    summary.textContent = "Please select start and end dates.";
+                    window.appNotify("warning", "Please select start and end dates.");
+                    return;
+                }
+                const row = this.closest("[data-device-row]");
+                this.disabled = true;
+                window.appNotify("info", `Fetching attendance for ${row.dataset.deviceName}...`);
+                const success = await processRow(row);
+                window.appNotify(
+                    success ? "success" : "error",
+                    success ? "Attendance fetched successfully." : "Attendance fetch failed."
+                );
+                this.disabled = false;
+            });
+        });
+
+        if (allConnectButton) {
+            allConnectButton.addEventListener("click", async function() {
+                const rows = Array.from(document.querySelectorAll("[data-device-row]"));
+                let connectedCount = 0;
+                let failedCount = 0;
+
+                rows.forEach((row) => setConnectionStatus(row, "waiting"));
+                allConnectRunning = true;
+                allConnectButton.disabled = true;
+                allConnectButton.textContent = "Checking...";
+                allConnectButton.setAttribute("aria-busy", "true");
+                connectSummary.textContent = "";
+                window.appNotify("info", "Connection check started.");
+
+                for (const row of rows) {
+                    const connected = await processConnectionRow(row);
+                    if (connected) {
+                        connectedCount += 1;
+                    } else {
+                        failedCount += 1;
+                    }
+                    connectSummary.textContent = `Connected: ${connectedCount} Failed: ${failedCount}`;
+                    const connectedDevicesCount = document.getElementById("connected-devices-count");
+                    if (connectedDevicesCount) {
+                        connectedDevicesCount.textContent = connectedCount;
+                    }
+                }
+
+                allConnectRunning = false;
+                document.querySelectorAll("[data-again-connect]").forEach((button) => {
+                    if (button.style.display !== "none") {
+                        button.disabled = false;
+                    }
+                });
+                allConnectButton.disabled = false;
+                allConnectButton.removeAttribute("aria-busy");
+                allConnectButton.textContent = "All Connect";
+                window.appNotify("info", `All devices processed. Connected: ${connectedCount}, Failed: ${failedCount}.`);
+            });
+        }
+
+        if (fetchAllButton) {
+            fetchAllButton.addEventListener("click", async function() {
+                if (!startDate.value || !endDate.value) {
+                    summary.textContent = "Please select start and end dates.";
+                    window.appNotify("warning", "Please select start and end dates.");
+                    return;
+                }
+
+                const rows = Array.from(document.querySelectorAll("[data-device-row]"));
+                let successCount = 0;
+                let failedCount = 0;
+
+                rows.forEach((row) => setRowStatus(row, "waiting"));
+                fetchAllRunning = true;
+                fetchAllButton.disabled = true;
+                fetchAllButton.textContent = "Fetching...";
+                fetchAllButton.setAttribute("aria-busy", "true");
+                summary.textContent = "";
+                window.appNotify("info", "Fetch process started.");
+
+                for (const row of rows) {
+                    const success = await processRow(row);
+                    if (success) {
+                        successCount += 1;
+                    } else {
+                        failedCount += 1;
+                    }
+                    summary.textContent = `Completed: ${successCount} Success, ${failedCount} Failed`;
+                    const successfulFetchCount = document.getElementById("successful-fetch-count");
+                    if (successfulFetchCount) {
+                        successfulFetchCount.textContent = successCount;
+                    }
+                }
+
+                fetchAllRunning = false;
+                document.querySelectorAll("[data-again-fetch]").forEach((button) => {
+                    if (button.style.display !== "none") {
+                        button.disabled = false;
+                    }
+                });
+                fetchAllButton.disabled = false;
+                fetchAllButton.removeAttribute("aria-busy");
+                fetchAllButton.textContent = "Fetch All";
+                window.appNotify("info", `All devices processed. Success: ${successCount}, Failed: ${failedCount}.`);
+            });
+        }
+    </script>
+{% endblock %}

@@ -1,0 +1,145 @@
+.js-auto-time-picker {
+    max-width: 180px;
+    padding-right: 42px !important;
+    background-image:
+        linear-gradient(45deg, transparent 50%, currentColor 50%),
+        linear-gradient(135deg, currentColor 50%, transparent 50%);
+    background-position:
+        calc(100% - 20px) 50%,
+        calc(100% - 14px) 50%;
+    background-size: 6px 6px, 6px 6px;
+    background-repeat: no-repeat;
+}
+
+.flatpickr-calendar {
+    overflow: hidden;
+    border: 1px solid var(--admin-line, #d8e0ea);
+    border-radius: 12px;
+    background: var(--admin-surface, #ffffff);
+    box-shadow: 0 24px 60px rgba(15, 23, 42, 0.18);
+    font-family: Inter, "Segoe UI", Roboto, Arial, sans-serif;
+}
+
+.flatpickr-calendar.arrowTop::before,
+.flatpickr-calendar.arrowTop::after,
+.flatpickr-calendar.arrowBottom::before,
+.flatpickr-calendar.arrowBottom::after {
+    border-bottom-color: var(--admin-surface, #ffffff);
+    border-top-color: var(--admin-surface, #ffffff);
+}
+
+.flatpickr-time {
+    min-height: 72px;
+    border-top: 0;
+    background: var(--admin-surface, #ffffff);
+}
+
+.flatpickr-time .numInputWrapper {
+    height: 54px;
+}
+
+.flatpickr-time input,
+.flatpickr-time .flatpickr-am-pm {
+    height: 54px;
+    color: var(--admin-ink, #17202e);
+    font-size: 22px;
+    font-weight: 800;
+}
+
+.flatpickr-time .flatpickr-time-separator {
+    height: 54px;
+    color: var(--admin-muted, #64748b);
+    font-size: 22px;
+    font-weight: 800;
+    line-height: 54px;
+}
+
+.flatpickr-time input:hover,
+.flatpickr-time .flatpickr-am-pm:hover,
+.flatpickr-time input:focus,
+.flatpickr-time .flatpickr-am-pm:focus {
+    background: var(--admin-soft, #f5f7fb);
+}
+
+.numInputWrapper span {
+    border-color: var(--admin-line, #d8e0ea);
+}
+
+.numInputWrapper span:hover {
+    background: var(--admin-soft, #f5f7fb);
+}
+
+@media (max-width: 640px) {
+    .js-auto-time-picker {
+        max-width: 100%;
+    }
+
+    .flatpickr-calendar {
+        width: calc(100vw - 28px);
+        max-width: 320px;
+    }
+}
+
+@media (prefers-color-scheme: dark) {
+    .flatpickr-calendar,
+    .flatpickr-time {
+        background: var(--admin-surface, #0f172a);
+        border-color: var(--admin-line, #334155);
+    }
+
+    .flatpickr-calendar.arrowTop::before,
+    .flatpickr-calendar.arrowTop::after,
+    .flatpickr-calendar.arrowBottom::before,
+    .flatpickr-calendar.arrowBottom::after {
+        border-bottom-color: var(--admin-surface, #0f172a);
+        border-top-color: var(--admin-surface, #0f172a);
+    }
+
+    .flatpickr-time input,
+    .flatpickr-time .flatpickr-am-pm {
+        color: var(--admin-ink, #e5e7eb);
+    }
+
+    .flatpickr-time .flatpickr-time-separator {
+        color: var(--admin-muted, #94a3b8);
+    }
+
+    .flatpickr-time input:hover,
+    .flatpickr-time .flatpickr-am-pm:hover,
+    .flatpickr-time input:focus,
+    .flatpickr-time .flatpickr-am-pm:focus,
+    .numInputWrapper span:hover {
+        background: var(--admin-soft, #1e293b);
+    }
+}
+
+html[data-theme="dark"] .flatpickr-calendar,
+html[data-theme="dark"] .flatpickr-time {
+    background: var(--admin-surface, #0f172a);
+    border-color: var(--admin-line, #334155);
+}
+
+html[data-theme="dark"] .flatpickr-calendar.arrowTop::before,
+html[data-theme="dark"] .flatpickr-calendar.arrowTop::after,
+html[data-theme="dark"] .flatpickr-calendar.arrowBottom::before,
+html[data-theme="dark"] .flatpickr-calendar.arrowBottom::after {
+    border-bottom-color: var(--admin-surface, #0f172a);
+    border-top-color: var(--admin-surface, #0f172a);
+}
+
+html[data-theme="dark"] .flatpickr-time input,
+html[data-theme="dark"] .flatpickr-time .flatpickr-am-pm {
+    color: var(--admin-ink, #e5e7eb);
+}
+
+html[data-theme="dark"] .flatpickr-time .flatpickr-time-separator {
+    color: var(--admin-muted, #94a3b8);
+}
+
+html[data-theme="dark"] .flatpickr-time input:hover,
+html[data-theme="dark"] .flatpickr-time .flatpickr-am-pm:hover,
+html[data-theme="dark"] .flatpickr-time input:focus,
+html[data-theme="dark"] .flatpickr-time .flatpickr-am-pm:focus,
+html[data-theme="dark"] .numInputWrapper span:hover {
+    background: var(--admin-soft, #1e293b);
+}

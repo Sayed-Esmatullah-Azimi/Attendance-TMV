@@ -1,0 +1,803 @@
+body.attendflow-admin {
+    color: var(--ink);
+}
+
+body.attendflow-admin .app-panel-body {
+    display: block;
+}
+
+body.attendflow-admin .page-header,
+body.attendflow-admin .stat-grid,
+body.attendflow-admin .admin-dashboard-layout {
+    width: 100%;
+}
+
+body.attendflow-admin .admin-dashboard-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 320px;
+    gap: 18px;
+    align-items: start;
+}
+
+body.attendflow-admin .admin-dashboard-main,
+body.attendflow-admin .admin-dashboard-sidebar {
+    display: grid;
+    gap: 18px;
+    min-width: 0;
+}
+
+body.attendflow-admin .admin-dashboard-sidebar {
+    position: sticky;
+    top: 18px;
+}
+
+body.attendflow-admin .admin-panel,
+body.attendflow-admin .admin-action-card {
+    overflow: hidden;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-xl);
+    color: var(--ink);
+    background: var(--surface);
+    box-shadow: var(--shadow-xs);
+}
+
+body.attendflow-admin .admin-panel-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 16px 18px;
+    border-bottom: 1px solid var(--line);
+    background: linear-gradient(180deg, #ffffff, #f6f8fa);
+}
+
+body.attendflow-admin .admin-panel-heading h2,
+body.attendflow-admin .admin-task-helper h3 {
+    margin: 0;
+    color: var(--ink-strong);
+    font-size: 16px;
+    font-weight: 850;
+    line-height: 1.2;
+}
+
+body.attendflow-admin .admin-panel-heading p,
+body.attendflow-admin .admin-task-helper p {
+    margin: 5px 0 0;
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1.55;
+}
+
+body.attendflow-admin .admin-panel-actions,
+body.attendflow-admin .admin-permission-pills,
+body.attendflow-admin .admin-row-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+body.attendflow-admin .admin-panel-actions {
+    justify-content: flex-end;
+}
+
+body.attendflow-admin .admin-btn,
+body.attendflow-admin .admin-row-actions a {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 36px;
+    border: 1px solid transparent;
+    border-radius: var(--radius);
+    padding: 8px 11px;
+    color: var(--on-brand);
+    background: var(--brand);
+    font-size: 12px;
+    font-weight: 850;
+    line-height: 1.15;
+    text-decoration: none;
+    white-space: nowrap;
+    transition: background 0.2s ease, border-color 0.2s ease, color 0.2s ease, transform 0.2s ease;
+}
+
+body.attendflow-admin .admin-btn:hover,
+body.attendflow-admin .admin-row-actions a:hover {
+    background: var(--brand-dark);
+    transform: translateY(-1px);
+}
+
+body.attendflow-admin .admin-btn-secondary,
+body.attendflow-admin .admin-row-actions a {
+    color: var(--ink);
+    background: var(--surface);
+    border-color: var(--line-strong);
+}
+
+body.attendflow-admin .admin-btn-secondary:hover,
+body.attendflow-admin .admin-row-actions a:hover {
+    color: var(--brand-dark);
+    background: var(--brand-soft);
+}
+
+body.attendflow-admin .admin-action-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+    padding: 16px;
+}
+
+body.attendflow-admin .admin-action-card {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 14px;
+    text-decoration: none;
+    box-shadow: none;
+    transition: border-color 0.2s ease, background 0.2s ease, transform 0.2s ease;
+}
+
+body.attendflow-admin .admin-action-card:hover {
+    border-color: var(--line-strong);
+    background: var(--surface-soft);
+    transform: translateY(-1px);
+}
+
+body.attendflow-admin .admin-action-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    width: 34px;
+    height: 34px;
+    border-radius: var(--radius);
+    color: var(--on-brand);
+    background: var(--brand);
+    font-size: 18px;
+    font-weight: 850;
+}
+
+body.attendflow-admin .admin-action-card strong,
+body.attendflow-admin .admin-action-card small,
+body.attendflow-admin .admin-dashboard-table td strong,
+body.attendflow-admin .admin-dashboard-table td small,
+body.attendflow-admin .admin-side-list span,
+body.attendflow-admin .admin-side-list small,
+body.attendflow-admin .admin-activity-list strong,
+body.attendflow-admin .admin-activity-list small {
+    display: block;
+}
+
+body.attendflow-admin .admin-action-card strong,
+body.attendflow-admin .admin-side-list span,
+body.attendflow-admin .admin-activity-list strong {
+    color: var(--ink-strong);
+    font-size: 13px;
+    font-weight: 850;
+}
+
+body.attendflow-admin .admin-action-card small,
+body.attendflow-admin .admin-side-list small,
+body.attendflow-admin .admin-activity-list small,
+body.attendflow-admin .admin-dashboard-table td small,
+body.attendflow-admin .admin-muted {
+    color: var(--muted);
+    font-size: 12px;
+}
+
+body.attendflow-admin .admin-table-wrap {
+    overflow-x: auto;
+    background: var(--surface);
+    scrollbar-width: thin;
+    scrollbar-color: var(--line-strong) transparent;
+}
+
+body.attendflow-admin .admin-dashboard-table {
+    width: 100%;
+    min-width: 700px;
+    border-collapse: separate;
+    border-spacing: 0;
+    color: var(--ink);
+    font-size: 14px;
+}
+
+body.attendflow-admin .admin-dashboard-table th,
+body.attendflow-admin .admin-dashboard-table td {
+    padding: 13px 15px;
+    border-bottom: 1px solid #edf1f5;
+    text-align: left;
+    vertical-align: middle;
+}
+
+body.attendflow-admin .admin-dashboard-table th {
+    color: #596679;
+    background: #f4f7fa;
+    font-size: 11px;
+    font-weight: 850;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    white-space: nowrap;
+}
+
+body.attendflow-admin .admin-dashboard-table tbody tr:hover {
+    background: #f8fbfb;
+    box-shadow: inset 3px 0 0 var(--brand);
+}
+
+body.attendflow-admin .admin-badge,
+body.attendflow-admin .admin-permission-pills span,
+body.attendflow-admin .admin-schedule-summary span,
+body.attendflow-admin .admin-status-badge {
+    display: inline-flex;
+    align-items: center;
+    min-height: 28px;
+    border-radius: 999px;
+    padding: 5px 10px;
+    font-size: 12px;
+    font-weight: 850;
+}
+
+body.attendflow-admin .admin-badge {
+    color: var(--brand-dark);
+    background: var(--brand-soft);
+}
+
+body.attendflow-admin .admin-permission-pills span,
+body.attendflow-admin .admin-schedule-summary span {
+    color: var(--muted);
+    background: var(--surface-soft);
+}
+
+body.attendflow-admin .admin-schedule-summary,
+body.attendflow-admin .admin-task-helper,
+body.attendflow-admin .admin-run-summary,
+body.attendflow-admin .admin-log-filters {
+    border-bottom: 1px solid var(--line);
+    background: var(--surface-soft);
+}
+
+body.attendflow-admin .admin-schedule-summary {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding: 14px 16px;
+}
+
+body.attendflow-admin .admin-status-badge.is-success,
+body.attendflow-admin .admin-status-badge.is-success_after_retry,
+body.attendflow-admin .admin-status-badge.is-connected,
+body.attendflow-admin .admin-status-badge.is-fetched {
+    color: var(--success);
+    background: var(--success-soft);
+}
+
+body.attendflow-admin .admin-status-badge.is-failed,
+body.attendflow-admin .admin-status-badge.is-failed_after_retry,
+body.attendflow-admin .admin-status-badge.is-cms_error {
+    color: var(--danger);
+    background: var(--danger-soft);
+}
+
+body.attendflow-admin .admin-status-badge.is-skipped,
+body.attendflow-admin .admin-status-badge.is-pending,
+body.attendflow-admin .admin-status-badge.is-disconnected {
+    color: var(--warning);
+    background: var(--warning-soft);
+}
+
+body.attendflow-admin .admin-status-badge.is-running,
+body.attendflow-admin .admin-status-badge.is-connecting,
+body.attendflow-admin .admin-status-badge.is-fetching {
+    color: var(--accent);
+    background: var(--accent-soft);
+}
+
+body.attendflow-admin .admin-status-badge.is-timeout {
+    color: #92400e;
+    background: #ffedd5;
+}
+
+body.attendflow-admin .admin-run-summary {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+    padding: 16px;
+}
+
+body.attendflow-admin .admin-run-summary article {
+    min-width: 0;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: 12px;
+    background: var(--surface);
+    box-shadow: var(--shadow-xs);
+}
+
+body.attendflow-admin .admin-run-summary span,
+body.attendflow-admin .admin-run-summary small,
+body.attendflow-admin .admin-command-grid span,
+body.attendflow-admin .admin-log-filters span {
+    display: block;
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 850;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+}
+
+body.attendflow-admin .admin-run-summary strong {
+    display: block;
+    overflow-wrap: anywhere;
+    margin: 6px 0 4px;
+    color: var(--ink-strong);
+    font-size: 18px;
+    font-weight: 850;
+    line-height: 1.15;
+}
+
+body.attendflow-admin .admin-log-filters {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+    padding: 16px;
+}
+
+body.attendflow-admin .admin-log-filters label,
+body.attendflow-admin .admin-command-grid div {
+    display: grid;
+    gap: 6px;
+    min-width: 0;
+}
+
+body.attendflow-admin .admin-task-helper {
+    display: grid;
+    gap: 14px;
+    padding: 16px;
+    border-top: 1px solid var(--line);
+}
+
+body.attendflow-admin .admin-command-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+}
+
+body.attendflow-admin .admin-command-grid code {
+    display: block;
+    overflow-x: auto;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius);
+    padding: 9px 10px;
+    color: var(--ink);
+    background: var(--surface);
+    font-size: 12px;
+    line-height: 1.45;
+    white-space: nowrap;
+}
+
+body.attendflow-admin .admin-device-log-table {
+    min-width: 980px;
+}
+
+body.attendflow-admin .admin-side-list,
+body.attendflow-admin .admin-activity-list {
+    display: grid;
+    gap: 8px;
+    margin: 0;
+    padding: 14px;
+}
+
+body.attendflow-admin .admin-side-list a {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    border: 1px solid transparent;
+    border-radius: var(--radius);
+    padding: 10px 11px;
+    color: var(--ink);
+    background: var(--surface-soft);
+    text-decoration: none;
+}
+
+body.attendflow-admin .admin-side-list a:hover {
+    border-color: var(--line-strong);
+    color: var(--brand-dark);
+    background: var(--brand-soft);
+}
+
+body.attendflow-admin .admin-activity-list {
+    list-style: none;
+}
+
+body.attendflow-admin .admin-activity-list li {
+    display: grid;
+    grid-template-columns: 10px minmax(0, 1fr);
+    gap: 10px;
+    padding: 4px 0 12px;
+    border-bottom: 1px solid var(--line);
+}
+
+body.attendflow-admin .admin-activity-list li:last-child {
+    padding-bottom: 0;
+    border-bottom: 0;
+}
+
+body.attendflow-admin .admin-activity-dot {
+    width: 9px;
+    height: 9px;
+    margin-top: 5px;
+    border-radius: 999px;
+    background: var(--quiet);
+}
+
+body.attendflow-admin .admin-activity-dot.is-add {
+    background: var(--success);
+}
+
+body.attendflow-admin .admin-activity-dot.is-change {
+    background: var(--brand);
+}
+
+body.attendflow-admin .admin-activity-dot.is-delete {
+    background: var(--danger);
+}
+
+body.attendflow-admin .admin-activity-list a {
+    color: var(--ink-strong);
+    text-decoration: none;
+}
+
+body.attendflow-admin .admin-activity-list a:hover {
+    color: var(--brand-dark);
+}
+
+body.attendflow-admin .admin-empty-state,
+body.attendflow-admin .admin-empty-text {
+    margin: 14px;
+    border: 1px dashed var(--line-strong);
+    border-radius: var(--radius);
+    padding: 18px;
+    color: var(--muted);
+    background: var(--surface-soft);
+    text-align: center;
+    font-weight: 750;
+}
+
+@media (prefers-color-scheme: dark) {
+    html:not([data-theme="light"]) body.attendflow-admin .admin-panel,
+    html:not([data-theme="light"]) body.attendflow-admin .admin-action-card,
+    html:not([data-theme="light"]) body.attendflow-admin .admin-table-wrap,
+    html:not([data-theme="light"]) body.attendflow-admin .admin-run-summary article,
+    html:not([data-theme="light"]) body.attendflow-admin .admin-command-grid code {
+        color: var(--ink);
+        background: var(--surface);
+        border-color: var(--line);
+    }
+
+    html:not([data-theme="light"]) body.attendflow-admin .admin-panel-heading {
+        background: linear-gradient(180deg, #0f172a, #111827);
+    }
+
+    html:not([data-theme="light"]) body.attendflow-admin .admin-schedule-summary,
+    html:not([data-theme="light"]) body.attendflow-admin .admin-task-helper,
+    html:not([data-theme="light"]) body.attendflow-admin .admin-run-summary,
+    html:not([data-theme="light"]) body.attendflow-admin .admin-log-filters {
+        background: var(--surface-soft);
+        border-color: var(--line);
+    }
+
+    html:not([data-theme="light"]) body.attendflow-admin .admin-dashboard-table th {
+        color: #cbd5e1;
+        background: var(--surface-soft);
+    }
+
+    html:not([data-theme="light"]) body.attendflow-admin .admin-dashboard-table td {
+        border-bottom-color: var(--line);
+    }
+
+    html:not([data-theme="light"]) body.attendflow-admin .admin-dashboard-table tbody tr:hover,
+    html:not([data-theme="light"]) body.attendflow-admin .admin-action-card:hover {
+        background: #1e293b;
+    }
+
+    html:not([data-theme="light"]) body.attendflow-admin .admin-btn-secondary,
+    html:not([data-theme="light"]) body.attendflow-admin .admin-row-actions a,
+    html:not([data-theme="light"]) body.attendflow-admin .admin-side-list a,
+    html:not([data-theme="light"]) body.attendflow-admin .admin-permission-pills span,
+    html:not([data-theme="light"]) body.attendflow-admin .admin-schedule-summary span,
+    html:not([data-theme="light"]) body.attendflow-admin .admin-empty-state,
+    html:not([data-theme="light"]) body.attendflow-admin .admin-empty-text {
+        color: var(--ink);
+        background: var(--surface-soft);
+        border-color: var(--line);
+    }
+
+    html:not([data-theme="light"]) body.attendflow-admin .admin-status-badge.is-success,
+    html:not([data-theme="light"]) body.attendflow-admin .admin-status-badge.is-success_after_retry,
+    html:not([data-theme="light"]) body.attendflow-admin .admin-status-badge.is-connected,
+    html:not([data-theme="light"]) body.attendflow-admin .admin-status-badge.is-fetched {
+        color: #bbf7d0;
+        background: #052e16;
+    }
+
+    html:not([data-theme="light"]) body.attendflow-admin .admin-status-badge.is-failed,
+    html:not([data-theme="light"]) body.attendflow-admin .admin-status-badge.is-failed_after_retry,
+    html:not([data-theme="light"]) body.attendflow-admin .admin-status-badge.is-cms_error {
+        color: #fecaca;
+        background: #450a0a;
+    }
+
+    html:not([data-theme="light"]) body.attendflow-admin .admin-status-badge.is-skipped,
+    html:not([data-theme="light"]) body.attendflow-admin .admin-status-badge.is-pending,
+    html:not([data-theme="light"]) body.attendflow-admin .admin-status-badge.is-disconnected,
+    html:not([data-theme="light"]) body.attendflow-admin .admin-status-badge.is-timeout {
+        color: #fed7aa;
+        background: #431407;
+    }
+
+    html:not([data-theme="light"]) body.attendflow-admin .admin-status-badge.is-running,
+    html:not([data-theme="light"]) body.attendflow-admin .admin-status-badge.is-connecting,
+    html:not([data-theme="light"]) body.attendflow-admin .admin-status-badge.is-fetching {
+        color: #bfdbfe;
+        background: #172554;
+    }
+}
+
+html[data-theme="dark"] body.attendflow-admin .admin-panel,
+html[data-theme="dark"] body.attendflow-admin .admin-action-card,
+html[data-theme="dark"] body.attendflow-admin .admin-table-wrap,
+html[data-theme="dark"] body.attendflow-admin .admin-run-summary article,
+html[data-theme="dark"] body.attendflow-admin .admin-command-grid code {
+    color: var(--ink);
+    background: var(--surface);
+    border-color: var(--line);
+}
+
+html[data-theme="dark"] body.attendflow-admin .admin-panel-heading {
+    background: linear-gradient(180deg, #0f172a, #111827);
+}
+
+html[data-theme="dark"] body.attendflow-admin .admin-schedule-summary,
+html[data-theme="dark"] body.attendflow-admin .admin-task-helper,
+html[data-theme="dark"] body.attendflow-admin .admin-run-summary,
+html[data-theme="dark"] body.attendflow-admin .admin-log-filters {
+    background: var(--surface-soft);
+    border-color: var(--line);
+}
+
+html[data-theme="dark"] body.attendflow-admin .admin-dashboard-table th {
+    color: #cbd5e1;
+    background: var(--surface-soft);
+}
+
+html[data-theme="dark"] body.attendflow-admin .admin-dashboard-table td {
+    border-bottom-color: var(--line);
+}
+
+html[data-theme="dark"] body.attendflow-admin .admin-dashboard-table tbody tr:hover,
+html[data-theme="dark"] body.attendflow-admin .admin-action-card:hover {
+    background: #1e293b;
+}
+
+html[data-theme="dark"] body.attendflow-admin .admin-btn-secondary,
+html[data-theme="dark"] body.attendflow-admin .admin-row-actions a,
+html[data-theme="dark"] body.attendflow-admin .admin-side-list a,
+html[data-theme="dark"] body.attendflow-admin .admin-permission-pills span,
+html[data-theme="dark"] body.attendflow-admin .admin-schedule-summary span,
+html[data-theme="dark"] body.attendflow-admin .admin-empty-state,
+html[data-theme="dark"] body.attendflow-admin .admin-empty-text {
+    color: var(--ink);
+    background: var(--surface-soft);
+    border-color: var(--line);
+}
+
+html[data-theme="dark"] body.attendflow-admin .admin-status-badge.is-success,
+html[data-theme="dark"] body.attendflow-admin .admin-status-badge.is-success_after_retry,
+html[data-theme="dark"] body.attendflow-admin .admin-status-badge.is-connected,
+html[data-theme="dark"] body.attendflow-admin .admin-status-badge.is-fetched {
+    color: #bbf7d0;
+    background: #052e16;
+}
+
+html[data-theme="dark"] body.attendflow-admin .admin-status-badge.is-failed,
+html[data-theme="dark"] body.attendflow-admin .admin-status-badge.is-failed_after_retry,
+html[data-theme="dark"] body.attendflow-admin .admin-status-badge.is-cms_error {
+    color: #fecaca;
+    background: #450a0a;
+}
+
+html[data-theme="dark"] body.attendflow-admin .admin-status-badge.is-skipped,
+html[data-theme="dark"] body.attendflow-admin .admin-status-badge.is-pending,
+html[data-theme="dark"] body.attendflow-admin .admin-status-badge.is-disconnected,
+html[data-theme="dark"] body.attendflow-admin .admin-status-badge.is-timeout {
+    color: #fed7aa;
+    background: #431407;
+}
+
+html[data-theme="dark"] body.attendflow-admin .admin-status-badge.is-running,
+html[data-theme="dark"] body.attendflow-admin .admin-status-badge.is-connecting,
+html[data-theme="dark"] body.attendflow-admin .admin-status-badge.is-fetching {
+    color: #bfdbfe;
+    background: #172554;
+}
+
+@media (max-width: 1100px) {
+    body.attendflow-admin .admin-dashboard-layout {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    body.attendflow-admin .admin-dashboard-sidebar {
+        position: static;
+    }
+
+    body.attendflow-admin .admin-action-grid,
+    body.attendflow-admin .admin-run-summary,
+    body.attendflow-admin .admin-log-filters,
+    body.attendflow-admin .admin-command-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 720px) {
+    body.attendflow-admin .admin-action-grid,
+    body.attendflow-admin .admin-run-summary,
+    body.attendflow-admin .admin-log-filters,
+    body.attendflow-admin .admin-command-grid {
+        grid-template-columns: 1fr;
+    }
+
+    body.attendflow-admin .admin-panel-heading {
+        align-items: flex-start;
+        flex-direction: column;
+    }
+
+    body.attendflow-admin .admin-panel-actions,
+    body.attendflow-admin .admin-panel-actions .admin-btn {
+        width: 100%;
+    }
+}
+
+/* Final scoped dashboard polish loaded after the shared AttendFlow CSS. */
+body.attendflow-admin .admin-dashboard-layout,
+body.attendflow-admin .admin-dashboard-main,
+body.attendflow-admin .admin-dashboard-sidebar,
+body.attendflow-admin .admin-panel,
+body.attendflow-admin .admin-table-wrap {
+    min-width: 0;
+}
+
+body.attendflow-admin .admin-dashboard-layout {
+    grid-template-columns: minmax(0, 1fr) minmax(280px, 320px);
+}
+
+body.attendflow-admin .admin-panel {
+    isolation: isolate;
+}
+
+body.attendflow-admin .admin-panel-heading {
+    min-width: 0;
+}
+
+body.attendflow-admin .admin-panel-heading > div:first-child {
+    min-width: 0;
+}
+
+body.attendflow-admin .admin-panel-actions .admin-btn,
+body.attendflow-admin .admin-row-actions a {
+    flex: 0 1 auto;
+}
+
+body.attendflow-admin .admin-action-grid {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+}
+
+body.attendflow-admin .admin-action-card {
+    min-width: 0;
+}
+
+body.attendflow-admin .admin-action-card span:last-child {
+    min-width: 0;
+}
+
+body.attendflow-admin .admin-run-summary {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
+}
+
+body.attendflow-admin .admin-log-filters,
+body.attendflow-admin .admin-command-grid {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+}
+
+body.attendflow-admin .admin-side-list a {
+    min-width: 0;
+}
+
+body.attendflow-admin .admin-side-list span,
+body.attendflow-admin .admin-side-list small,
+body.attendflow-admin .admin-action-card strong,
+body.attendflow-admin .admin-action-card small,
+body.attendflow-admin .admin-dashboard-table td,
+body.attendflow-admin .admin-command-grid code {
+    overflow-wrap: anywhere;
+}
+
+body.attendflow-admin .admin-dashboard-table th,
+body.attendflow-admin .admin-dashboard-table td {
+    color: var(--ink);
+}
+
+body.attendflow-admin .admin-dashboard-table th {
+    color: var(--muted);
+}
+
+body.attendflow-admin .admin-empty-state,
+body.attendflow-admin .admin-empty-text {
+    display: grid;
+    place-items: center;
+    min-height: 96px;
+}
+
+body.attendflow-admin .admin-log-filters select,
+body.attendflow-admin .admin-log-filters input {
+    min-width: 0;
+}
+
+@media (max-width: 1200px) {
+    body.attendflow-admin .admin-dashboard-layout {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    body.attendflow-admin .admin-dashboard-sidebar {
+        position: static;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 920px) {
+    body.attendflow-admin .admin-dashboard-sidebar {
+        grid-template-columns: 1fr;
+    }
+
+    body.attendflow-admin .admin-panel-heading {
+        align-items: flex-start;
+        flex-direction: column;
+    }
+
+    body.attendflow-admin .admin-panel-actions {
+        justify-content: flex-start;
+    }
+}
+
+@media (max-width: 640px) {
+    body.attendflow-admin .admin-panel-heading,
+    body.attendflow-admin .admin-action-grid,
+    body.attendflow-admin .admin-schedule-summary,
+    body.attendflow-admin .admin-run-summary,
+    body.attendflow-admin .admin-log-filters,
+    body.attendflow-admin .admin-task-helper,
+    body.attendflow-admin .admin-side-list,
+    body.attendflow-admin .admin-activity-list {
+        padding: 13px;
+    }
+
+    body.attendflow-admin .admin-panel-actions,
+    body.attendflow-admin .admin-row-actions {
+        align-items: stretch;
+        flex-direction: column;
+        width: 100%;
+    }
+
+    body.attendflow-admin .admin-panel-actions .admin-btn,
+    body.attendflow-admin .admin-row-actions a {
+        width: 100%;
+    }
+
+    body.attendflow-admin .admin-dashboard-table {
+        min-width: 760px;
+    }
+
+    body.attendflow-admin .admin-device-log-table {
+        min-width: 980px;
+    }
+}

@@ -1,0 +1,408 @@
+{% extends "base.html" %}
+{% load static auto_fetch_tags i18n log %}
+
+{% block title %}Admin Dashboard | Attendance Management{% endblock %}
+{% block body_class %}attendflow-admin admin-dashboard-page{% endblock %}
+
+{% block style %}
+    {{ block.super }}
+    <link rel="stylesheet" href="{% static 'css/admin-dashboard.css' %}">
+{% endblock %}
+
+{% block content %}
+{% get_admin_log 6 as admin_log for_user user %}
+{% auto_fetch_dashboard as auto_fetch %}
+
+<div class="page-header" aria-labelledby="admin-dashboard-title">
+    <div>
+        <p class="eyebrow">Admin dashboard</p>
+        <h2 class="page-title" id="admin-dashboard-title">Attendance Management</h2>
+        <p class="page-subtitle">Manage devices, users, groups, API access, and local network settings from one simple workspace.</p>
+    </div>
+    <div class="action-group">
+        <a class="btn" href="/">Device Operations</a>
+        <a class="btn btn-secondary" href="{% url 'admin:password_change' %}">Change Password</a>
+    </div>
+</div>
+
+<section class="stat-grid" aria-label="Dashboard summary">
+    <article class="stat-card">
+        <span class="stat-label">Admin Areas</span>
+        <strong>{{ app_list|length }}</strong>
+        <span class="stat-caption">Available sections</span>
+    </article>
+    <article class="stat-card">
+        <span class="stat-label">Session</span>
+        <strong>Active</strong>
+        <span class="stat-caption">{{ user.get_username }}</span>
+    </article>
+    <article class="stat-card">
+        <span class="stat-label">Recent Actions</span>
+        <strong>{{ admin_log|length }}</strong>
+        <span class="stat-caption">Latest changes</span>
+    </article>
+</section>
+
+<div class="admin-dashboard-layout">
+    <main class="admin-dashboard-main">
+        <section class="admin-panel" aria-labelledby="quick-actions-title">
+            <div class="admin-panel-heading">
+                <div>
+                    <h2 id="quick-actions-title">Quick Actions</h2>
+                    <p>Common actions using your existing permissions.</p>
+                </div>
+            </div>
+            <div class="admin-action-grid">
+                {% for app in app_list %}
+                    {% for model in app.models %}
+                        {% if model.add_url %}
+                            <a class="admin-action-card" href="{{ model.add_url }}">
+                                <span class="admin-action-icon" aria-hidden="true">+</span>
+                                <span>
+                                    <strong>Add {{ model.name }}</strong>
+                                    <small>{{ app.name }}</small>
+                                </span>
+                            </a>
+                        {% endif %}
+                    {% endfor %}
+                {% empty %}
+                    <div class="admin-empty-state">No quick actions available.</div>
+                {% endfor %}
+            </div>
+        </section>
+
+        <section class="admin-panel" aria-labelledby="auto-fetch-title">
+            <div class="admin-panel-heading">
+                <div>
+                    <h2 id="auto-fetch-title">Auto Fetch</h2>
+                    <p>Auto Fetch timing and interval are managed through Windows Task Scheduler. Times display in Asia/Kabul.</p>
+                </div>
+                <div class="admin-panel-actions">
+                    <a class="admin-btn admin-btn-secondary" href="{{ auto_fetch.log_url }}">Logs</a>
+                </div>
+            </div>
+
+            <div class="admin-schedule-summary">
+                <span>Each execution automatically fetches attendance for <strong>yesterday and today</strong> in Kabul time.</span>
+                <span>Run frequency is controlled only by <strong>Windows Task Scheduler</strong>.</span>
+            </div>
+
+            <div class="admin-task-helper">
+                <div>
+                    <h3>Windows Task Scheduler Helper</h3>
+                    <p>Create a task with the interval or daily times you need. The command runs immediately whenever Task Scheduler calls it.</p>
+                </div>
+                <div class="admin-command-grid">
+                    <div>
+                        <span>Program / Script</span>
+                        <code>{{ auto_fetch.python_executable }}</code>
+                    </div>
+                    <div>
+                        <span>Arguments</span>
+                        <code>"{{ auto_fetch.manage_py }}" auto_fetch_attendance</code>
+                    </div>
+                    <div>
+                        <span>Start In</span>
+                        <code>{{ auto_fetch.working_directory }}</code>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <section class="admin-panel" aria-labelledby="sections-title">
+            <div class="admin-panel-heading">
+                <div>
+                    <h2 id="sections-title">Admin Sections</h2>
+                    <p>Open, add, or review records.</p>
+                </div>
+            </div>
+            <div class="admin-table-wrap">
+                <table class="admin-dashboard-table">
+                    <thead>
+                        <tr>
+                            <th>Area</th>
+                            <th>Section</th>
+                            <th>Permissions</th>
+                            <th>Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for app in app_list %}
+                            {% for model in app.models %}
+                                <tr>
+                                    <td><span class="admin-badge">{{ app.name }}</span></td>
+                                    <td>
+                                        <strong>{{ model.name }}</strong>
+                                        <small>{{ model.object_name }}</small>
+                                    </td>
+                                    <td>
+                                        <div class="admin-permission-pills">
+                                            {% if model.perms.view %}<span>View</span>{% endif %}
+                                            {% if model.perms.add %}<span>Add</span>{% endif %}
+                                            {% if model.perms.change %}<span>Change</span>{% endif %}
+                                            {% if model.perms.delete %}<span>Delete</span>{% endif %}
+                                        </div>
+                                    </td>
+                                    <td>
+                                        <div class="admin-row-actions">
+                                            {% if model.admin_url %}<a href="{{ model.admin_url }}">Open</a>{% endif %}
+                                            {% if model.add_url %}<a href="{{ model.add_url }}">Add</a>{% endif %}
+                                        </div>
+                                    </td>
+                                </tr>
+                            {% endfor %}
+                        {% empty %}
+                            <tr>
+                                <td colspan="4">No admin sections are available.</td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+        <section class="admin-panel" aria-labelledby="auto-fetch-details-title">
+            <div class="admin-panel-heading">
+                <div>
+                    <h2 id="auto-fetch-details-title">Scheduled Device Fetch Status</h2>
+                    <p>Latest auto-fetch status for each device. Each device appears once.</p>
+                </div>
+                <div class="admin-panel-actions">
+                    <a class="admin-btn admin-btn-secondary" href="{{ auto_fetch.device_log_url }}">View Details</a>
+                </div>
+            </div>
+
+            {% if auto_fetch.latest_run %}
+                <div class="admin-run-summary">
+                    <article>
+                        <span>Run</span>
+                        <strong>{{ auto_fetch.latest_run.schedule.name }}</strong>
+                        <small>{{ auto_fetch.latest_run.started_at|date:"Y-m-d H:i" }} Kabul Time</small>
+                    </article>
+                    <article>
+                        <span>Fetch Range</span>
+                        <strong>{{ auto_fetch.latest_run.fetch_start_date|date:"Y-m-d" }}</strong>
+                        <small>to {{ auto_fetch.latest_run.fetch_end_date|date:"Y-m-d" }} Kabul dates</small>
+                    </article>
+                    <article>
+                        <span>Total Devices</span>
+                        <strong>{{ auto_fetch.latest_run.total_devices }}</strong>
+                        <small>Latest auto-fetch run</small>
+                    </article>
+                    <article>
+                        <span>Success</span>
+                        <strong>{{ auto_fetch.latest_run.success_count }}</strong>
+                        <small>Devices completed</small>
+                    </article>
+                    <article>
+                        <span>Failed</span>
+                        <strong>{{ auto_fetch.latest_run.failed_count }}</strong>
+                        <small>Includes timeout and CMS errors</small>
+                    </article>
+                    <article>
+                        <span>Retry Success</span>
+                        <strong>{{ auto_fetch.latest_run.retry_success_count }}</strong>
+                        <small>Recovered after retry</small>
+                    </article>
+                    <article>
+                        <span>CMS Status</span>
+                        <strong>{{ auto_fetch.cms_status }}</strong>
+                        <small>{{ auto_fetch.latest_run.message|truncatechars:48 }}</small>
+                    </article>
+                </div>
+
+                <div class="admin-log-filters" data-auto-fetch-filters>
+                    <label>
+                        <span>Status</span>
+                        <select data-filter="status">
+                            <option value="">All statuses</option>
+                            <option value="connecting">Connecting</option>
+                            <option value="connected">Connected</option>
+                            <option value="fetching">Fetching</option>
+                            <option value="fetched">Fetched</option>
+                            <option value="disconnected">Disconnected</option>
+                            <option value="failed">Failed</option>
+                            <option value="timeout">Timeout</option>
+                            <option value="skipped">Skipped</option>
+                        </select>
+                    </label>
+                    <label>
+                        <span>Device</span>
+                        <select data-filter="device">
+                            <option value="">All devices</option>
+                            {% for name in auto_fetch.device_names %}
+                                <option value="{{ name }}">{{ name }}</option>
+                            {% endfor %}
+                        </select>
+                    </label>
+                    <label>
+                        <span>Date</span>
+                        <input type="date" data-filter="date">
+                    </label>
+                </div>
+
+                {% if auto_fetch.device_statuses %}
+                    <div class="admin-table-wrap">
+                        <table class="admin-dashboard-table admin-device-log-table">
+                            <thead>
+                                <tr>
+                                    <th>No</th>
+                                    <th>Device</th>
+                                    <th>IP Address</th>
+                                    <th>Connection</th>
+                                    <th>Fetch</th>
+                                    <th>Disconnect</th>
+                                    <th>Final</th>
+                                    <th>Last Attempt<br><span class="admin-muted">Kabul Time</span></th>
+                                    <th>Last Success<br><span class="admin-muted">Kabul Time</span></th>
+                                    <th>Records</th>
+                                    <th>Message</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for row in auto_fetch.device_statuses %}
+                                    <tr data-device-log-row
+                                        data-status="{{ row.final_status }}"
+                                        data-device="{{ row.device.name }}"
+                                        data-date="{{ row.last_attempt_at|date:'Y-m-d' }}">
+                                        <td>{{ forloop.counter }}</td>
+                                        <td><strong>{{ row.device.name }}</strong></td>
+                                        <td>{{ row.device.ip }}</td>
+                                        <td>
+                                            <span class="admin-status-badge is-{{ row.connection_status }}">{{ row.connection_status|title }}</span>
+                                        </td>
+                                        <td>
+                                            <span class="admin-status-badge is-{{ row.fetch_status }}">{{ row.fetch_status|title }}</span>
+                                        </td>
+                                        <td>
+                                            <span class="admin-status-badge is-{{ row.disconnect_status }}">{{ row.disconnect_status|title }}</span>
+                                        </td>
+                                        <td>
+                                            <span class="admin-status-badge is-{{ row.final_status }}">{{ row.final_label }}</span>
+                                        </td>
+                                        <td>
+                                            {% if row.last_attempt_at %}
+                                                {{ row.last_attempt_at|date:"Y-m-d H:i" }} Kabul Time
+                                            {% else %}
+                                                <span class="admin-muted">Not run yet</span>
+                                            {% endif %}
+                                        </td>
+                                        <td>
+                                            {% if row.last_success_at %}
+                                                {{ row.last_success_at|date:"Y-m-d H:i" }} Kabul Time
+                                            {% else %}
+                                                <span class="admin-muted">No success yet</span>
+                                            {% endif %}
+                                        </td>
+                                        <td>{{ row.records_fetched_count }}</td>
+                                        <td>
+                                            {{ row.message|default:"Ready for next scheduled run."|truncatechars:120 }}
+                                        </td>
+                                    </tr>
+                                {% endfor %}
+                                <tr data-device-log-empty hidden>
+                                    <td colspan="11">No device statuses match the selected filters.</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                {% else %}
+                    <div class="admin-empty-state">The latest run has no device-level log rows yet.</div>
+                {% endif %}
+            {% else %}
+                <div class="admin-empty-state">No auto-fetch runs have been recorded yet.</div>
+            {% endif %}
+        </section>
+    </main>
+
+    <aside class="admin-dashboard-sidebar" aria-label="Dashboard sidebar">
+        <section class="admin-panel">
+            <div class="admin-panel-heading">
+                <div>
+                    <h2>Navigation</h2>
+                    <p>Registered admin areas</p>
+                </div>
+            </div>
+            <nav class="admin-side-list">
+                {% for app in app_list %}
+                    <a href="{{ app.app_url }}">
+                        <span>{{ app.name }}</span>
+                        <small>{{ app.models|length }} section{{ app.models|length|pluralize }}</small>
+                    </a>
+                {% empty %}
+                    <p class="admin-empty-text">No sections available.</p>
+                {% endfor %}
+            </nav>
+        </section>
+
+        <section class="admin-panel">
+            <div class="admin-panel-heading">
+                <div>
+                    <h2>Recent Activity</h2>
+                    <p>Your latest admin actions</p>
+                </div>
+            </div>
+            {% if not admin_log %}
+                <div class="admin-empty-state">No recent actions yet.</div>
+            {% else %}
+                <ol class="admin-activity-list">
+                    {% for entry in admin_log %}
+                        <li>
+                            <span class="admin-activity-dot {% if entry.is_addition %}is-add{% elif entry.is_change %}is-change{% elif entry.is_deletion %}is-delete{% endif %}" aria-hidden="true"></span>
+                            <div>
+                                {% if entry.is_deletion or not entry.get_admin_url %}
+                                    <strong>{{ entry.object_repr }}</strong>
+                                {% else %}
+                                    <a href="{{ entry.get_admin_url }}"><strong>{{ entry.object_repr }}</strong></a>
+                                {% endif %}
+                                {% if entry.content_type %}
+                                    <small>{% filter capfirst %}{{ entry.content_type.name }}{% endfilter %}</small>
+                                {% else %}
+                                    <small>{% translate 'Unknown content' %}</small>
+                                {% endif %}
+                            </div>
+                        </li>
+                    {% endfor %}
+                </ol>
+            {% endif %}
+        </section>
+    </aside>
+</div>
+<script>
+    document.addEventListener("DOMContentLoaded", function() {
+        const filterBar = document.querySelector("[data-auto-fetch-filters]");
+        if (!filterBar) {
+            return;
+        }
+
+        const rows = Array.from(document.querySelectorAll("[data-device-log-row]"));
+        const emptyRow = document.querySelector("[data-device-log-empty]");
+        const filters = Array.from(filterBar.querySelectorAll("[data-filter]"));
+
+        function applyFilters() {
+            const values = Object.fromEntries(filters.map((filter) => [filter.dataset.filter, filter.value]));
+            let visibleCount = 0;
+
+            rows.forEach((row) => {
+                const matches = (!values.status || row.dataset.status === values.status)
+                    && (!values.device || row.dataset.device === values.device)
+                    && (!values.date || row.dataset.date === values.date);
+
+                row.hidden = !matches;
+                if (matches) {
+                    visibleCount += 1;
+                }
+            });
+
+            if (emptyRow) {
+                emptyRow.hidden = visibleCount !== 0;
+            }
+        }
+
+        filters.forEach((filter) => {
+            filter.addEventListener("input", applyFilters);
+            filter.addEventListener("change", applyFilters);
+        });
+    });
+</script>
+{% endblock %}

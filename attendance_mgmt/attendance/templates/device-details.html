@@ -1,0 +1,170 @@
+{% extends 'base.html' %}
+{% load static %}
+
+{% block content %}
+    {% if device %}
+        <div class="page-header">
+            <div>
+                <p class="eyebrow">Attendance export</p>
+                <h2 class="page-title">Fetch Attendance Logs</h2>
+                <p class="page-subtitle">Device: <strong>{{ device.name }}</strong></p>
+            </div>
+            <a class="btn btn-secondary" href="/">Back</a>
+        </div>
+
+        <div id="confirmation-message" class="alert alert-success" role="status" aria-live="polite">
+            Attendance logs fetched and saved successfully to CMS &#10003;
+        </div>
+
+        <div class="detail-layout">
+            <form id="fetchAttendance" class="panel-card fetch-card date-grid">
+                {% csrf_token %}
+                <div class="form-field">
+                    <label for="start_date">Start Date</label>
+                    <input type="date" name="start_date" id="start_date" max="{{ today|date:'Y-m-d' }}" required disabled>
+                </div>
+                <div class="form-field">
+                    <label for="end_date">End Date</label>
+                    <input type="date" name="end_date" id="end_date" max="{{ today|date:'Y-m-d' }}" required disabled>
+                </div>
+                <div class="full-span">
+                    <button id="fetch-attendance" type="submit" class="btn-success" disabled>
+                        <span id="fetch">Fetch Attendance & Save</span>
+                        <img id="loader" class="loader-icon" src="{% static 'images/loader.gif' %}" alt="">
+                    </button>
+                </div>
+            </form>
+
+            <form id="connectForm" class="panel-card connect-card">
+                {% csrf_token %}
+                <input type="hidden" name="device" value="{{ device.id }}">
+                <img id="device-icon" class="device-illustration" src="{% static 'images/blue.svg' %}" alt="">
+                <button type="submit" id="connect-btn">Connect</button>
+                <p id="connectivity" class="alert alert-error" role="alert">Device not connected to network or check IP or password</p>
+            </form>
+
+            <script>
+                document.getElementById('connectForm').addEventListener('submit', async function(event) {
+                    event.preventDefault();
+                    const formData = new FormData(this);
+                    const connectBtn = document.getElementById("connect-btn");
+                    connectBtn.textContent = "Connecting...";
+                    connectBtn.setAttribute("aria-busy", "true");
+                    window.appNotify("info", "Connecting to device...");
+                    try {
+                        const response = await fetch('http://'+'{{ localIP.local_IP }}'+':8000/connect/', {
+                            method: 'POST',
+                            body: formData,
+                        });
+
+                        if (response.ok) {
+                            const result = await response.json();
+                            console.log('Connection successful: ' + result.is_connected);
+                            
+                            connectBtn.textContent = "Connected";
+                            connectBtn.removeAttribute("aria-busy");
+                            connectBtn.classList.add("is-connected");
+                            document.getElementById("fetchAttendance").style.opacity = "1"
+                            document.getElementById("start_date").removeAttribute("disabled");
+                            document.getElementById("end_date").removeAttribute("disabled");
+                            document.getElementById("fetch-attendance").removeAttribute("disabled");
+                            document.getElementById("device-icon").src = "{% static 'images/green.svg' %}";
+                            window.appNotify("success", "Device connected successfully.");
+                        } else if(response.status === 500) {
+                            connectBtn.textContent = "Connect";
+                            connectBtn.removeAttribute("aria-busy");
+                            connectBtn.classList.remove("is-connected");
+                            document.getElementById("connectivity").style.display = "block";
+                            setTimeout(() => {
+                                document.getElementById("connectivity").style.display = "none";
+                            }, 5000)
+                            window.appNotify("error", "Unable to connect to the device.");
+                            console.log('Failed to connect. Please try again.');
+                        }
+                    } catch (error) {
+                        console.error('Error:', error);
+                        connectBtn.textContent = "Connect";
+                        connectBtn.removeAttribute("aria-busy");
+                        connectBtn.classList.remove("is-connected");
+                        window.appNotify("error", "Unable to connect to the device.");
+                    }
+                });
+
+                document.getElementById("fetchAttendance").addEventListener('submit', async function(event){
+                    event.preventDefault();
+                    document.getElementById("fetch-attendance").setAttribute("disabled", "true");
+                    document.getElementById("fetch-attendance").setAttribute("aria-busy", "true");
+                    document.getElementById("fetch").textContent = "Fetching Attendance...";
+                    document.getElementById("loader").style.display = "block";
+                    window.appNotify("info", "Fetch process started.");
+                    const formData = new FormData(this);
+                    try {
+                        const response = await fetch('http://'+'{{ localIP.local_IP }}'+':8000/fetch-attendance/', {
+                            method: 'POST',
+                            body: formData,
+                        });
+
+                        if (response.ok) {
+                            const result = await response.json();
+                            document.getElementById("fetch").textContent = "Connecting to CMS...";
+                            const res = await fetch('https://cms.afganturkmaarif.org/api/token', {
+                                method: 'POST',
+                                headers: {
+                                    'Content-Type': 'application/json',
+                                },
+                                body: JSON.stringify({
+                                    email: "{{ api_user.username }}",
+                                    password: "{{ api_user.password }}",
+                                }),
+                            });
+                            if(res.ok){
+                                const token = await res.text();
+                                document.getElementById("fetch").textContent = "Saving attendance logs to CMS...";
+                                const attendanceResponse = await fetch('https://cms.afganturkmaarif.org/api/store/logs/', {
+                                    method: 'POST',
+                                    headers: {
+                                        'Content-Type': 'application/json',
+                                        'Authorization': `Bearer ${token}`
+                                    },
+                                    body: JSON.stringify({
+                                        attendance_logs: result.attendance_logs,
+                                        start_date: document.getElementById("start_date").value,
+                                        end_date: document.getElementById("end_date").value,
+                                        branch: "{{device.name}}",
+                                    }),
+                                });
+                                if(attendanceResponse.ok){
+                                    document.getElementById("confirmation-message").style.display = "block";
+                                    document.getElementById("loader").style.display = "none";
+                                    document.getElementById("fetch-attendance").removeAttribute("aria-busy");
+                                    window.appNotify("success", "Attendance fetched successfully.");
+                                    setTimeout(() => {
+                                        window.location.href = "/";
+                                     }, 3000)
+                                } else {
+                                    document.getElementById("fetch-attendance").removeAttribute("aria-busy");
+                                    window.appNotify("error", "Attendance fetch failed.");
+                                }
+                            } 
+                            // else {
+                            //     console.log('Failed to fetch attendance log. Please try again.');
+                            // }
+                        } else {
+                            document.getElementById("fetch-attendance").removeAttribute("aria-busy");
+                            window.appNotify("error", "Attendance fetch failed.");
+                            console.log('Failed to fetch attendance log. Please try again.');
+                        }
+                    } catch (error) {
+                        console.error('Error:', error);
+                        document.getElementById("fetch-attendance").removeAttribute("aria-busy");
+                        window.appNotify("error", "Attendance fetch failed.");
+                    }
+                })
+
+            </script>
+        </div>
+    {% else %}
+        <div class="empty-state">Device Not Found.</div>
+    {% endif %}
+
+{% endblock %}
