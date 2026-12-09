@@ -1,0 +1,53 @@
+{% extends "management/base.html" %}
+{% block title %}{{ title }} · AttendFlow{% endblock %}
+{% block content %}
+<div class="page-header"><h2 class="page-title">{{ title }}</h2></div>
+<form method="post" action="{{ form_action }}" enctype="multipart/form-data" class="panel-card management-panel" id="cms-import-form">
+    {% csrf_token %}
+    <p>{% if table_label %}Choose the UTF-8 {{ table_label }} CSV export.{% else %}Choose all three UTF-8 CSV exports.{% endif %} Include column headers and use <code>{{ null_marker }}</code> for SQL NULL.</p>
+    <div class="management-grid">
+        {% include "management/fields.html" with fields=form.visible_fields %}
+    </div>
+    <div><button class="btn btn-secondary" type="submit" name="action" value="preview">Preview import</button></div>
+    <div id="cms-import-report" aria-live="polite">
+        {% include "management/import_report.html" %}
+    </div>
+</form>
+<script>
+    const cmsForm = document.getElementById("cms-import-form");
+    const cmsReport = document.getElementById("cms-import-report");
+    const previewButton = cmsForm.querySelector('[value="preview"]');
+
+    cmsForm.addEventListener("change", (event) => {
+        if (event.target.type === "file") {
+            cmsReport.replaceChildren();
+        }
+    });
+    cmsForm.addEventListener("submit", async (event) => {
+        if (event.submitter?.value === "apply") {
+            return;
+        }
+        event.preventDefault();
+        const data = new FormData(cmsForm, event.submitter ?? previewButton);
+        cmsReport.textContent = "Checking the CSV upload…";
+        previewButton.disabled = true;
+        const files = [...cmsForm.querySelectorAll('input[type="file"]')];
+        files.forEach((file) => { file.disabled = true; });
+        try {
+            const response = await fetch(cmsForm.getAttribute("action"), {
+                method: "POST", body: data, headers: {"X-CMS-Preview": "1"},
+            });
+            if (!response.ok || response.redirected) {
+                throw new Error();
+            }
+            cmsReport.innerHTML = await response.text();
+        } catch {
+            cmsReport.textContent = "Preview unavailable. Check that you are signed in and try again.";
+        } finally {
+            previewButton.disabled = false;
+            files.forEach((file) => { file.disabled = false; });
+        }
+    });
+</script>
+<noscript><p>After preview, select {% if table_label %}the same file{% else %}the same three files{% endif %} again before choosing Apply import.</p></noscript>
+{% endblock %}

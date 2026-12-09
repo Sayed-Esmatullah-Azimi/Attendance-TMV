@@ -1,0 +1,27 @@
+{% extends "admin/base_site.html" %}
+{% block content %}
+<div id="content-main">
+    <h2>{{ device.name }}</h2>
+    <p>{{ diagnostic }}{% if mapping.error and mapping.source != "none" %} Source checked: {{ mapping.source }}.{% endif %}</p>
+    <p>Use the Django Device.pk shown above for configuration. The hardware Device ID, employee PIN and enrollment UID identify different things.</p>
+    <p>A saved device map takes precedence over the external file or environment variable. A valid external map is prefilled when no local map exists.</p>
+    <p>{% if selected_finger_label %}Configure <strong>{{ selected_finger_label }}</strong> to continue this registration. {% endif %}Leave any unverified fingers blank.</p>
+    <details>
+        <summary>Verify slot numbers on this terminal</summary>
+        <ol>
+            <li>Use a designated test enrollment and inspect its occupied slots before enrolling a finger.</li>
+            <li>Enroll one known finger on the physical terminal using a free slot. Keep all occupied slots intact.</li>
+            <li>Run the same inspection again with the same test PIN. Record the slot only if one new number appeared and none disappeared.</li>
+        </ol>
+        <p><code>py -3.12 manage.py fingerprint_slots --device-id {{ device.pk }} --user-id YOUR_TEST_PIN</code></p>
+    </details>
+    <form method="post">
+        {% csrf_token %}
+        {{ form.as_p }}
+        <div class="submit-row">
+            <input type="submit" value="Save verified mapping" class="default">
+            <a href="{{ return_url }}">Back</a>
+        </div>
+    </form>
+</div>
+{% endblock %}

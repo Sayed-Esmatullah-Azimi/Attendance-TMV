@@ -1,0 +1,89 @@
+{% extends "management/base.html" %}
+{% load static %}
+{% block title %}Fingerprint registration · AttendFlow{% endblock %}
+{% block style %}
+    {{ block.super }}
+    <link rel="stylesheet" href="{% static 'css/fingerprint-dialog.css' %}">
+{% endblock %}
+{% block content %}
+<dialog class="fingerprint-dialog" id="capture-dialog" open aria-labelledby="capture-title"
+        data-employee-url="{{ employee_url }}" data-state="{{ run.state }}"
+        data-mapping-ready="{{ mapping_ready|yesno:'true,false' }}"
+        data-remote-capture="{{ remote_capture|yesno:'true,false' }}">
+    <form method="post" id="fingerprint-capture" action="{% url 'fingerprint_capture' run.pk %}">
+        {% csrf_token %}
+        <header class="fingerprint-titlebar">
+            <h2 id="capture-title">Fingerprint registration</h2>
+            <button type="button" data-close aria-label="Close registration">×</button>
+        </header>
+        <div class="fingerprint-body">
+            <p class="fingerprint-target-label">{{ run.enrollment.employee }} · {{ run.pin }} · {{ run.enrollment.device.assignment_label }}</p>
+            <div class="fingerprint-scan">
+                <div class="fingerprint-oval" aria-hidden="true">
+                    <svg viewBox="0 0 112 150" fill="none" focusable="false">
+                        <path d="M23 91V64c0-44 66-45 66 0v20m-55 27V64c0-30 44-31 44 0v42m-32 13V65c0-14 20-14 20 0v56m-10-50v54M13 80V65a43 43 0 0 1 86 0v17" />
+                    </svg>
+                </div>
+                <div class="fingerprint-feedback" aria-live="polite">
+                    <strong data-capture-state>{{ capture_label }}</strong>
+                    <p data-capture-message>{% if setup_required and selected_finger %}Configure the selected finger before starting.{% elif capture_message %}{{ capture_message }}{% elif mapping_ready %}Ready to start.{% endif %}</p>
+                    <div class="fingerprint-progress" role="progressbar" aria-label="Fingerprint capture progress" aria-valuemin="0" aria-valuemax="1" aria-valuenow="{% if run.state == 'saved' %}1{% else %}0{% endif %}"><span></span></div>
+                    <div class="fingerprint-capture-actions">
+                        <button name="action" value="start" type="submit" disabled>Start</button>
+                        <button name="action" value="manual" type="submit" disabled>Use terminal sensor manually</button>
+                        <button name="action" value="read" type="submit" {% if not run.slot_approved or run.state == "saved" %}hidden{% endif %}>Read and save fingerprint</button>
+                    </div>
+                </div>
+            </div>
+            <input id="capture-finger" type="hidden" name="finger" value="{{ selected_finger }}"
+                   data-locked="{{ run.finger|yesno:'true,false' }}">
+            <div class="fingerprint-controls">
+                <div class="fingerprint-hands" role="radiogroup" aria-label="Choose a finger">
+                    {% include "management/fingerprint_hand.html" with side="left" initial="L" %}
+                    {% include "management/fingerprint_hand.html" with side="right" initial="R" %}
+                </div>
+                <div class="fingerprint-command">
+                    <label><input type="checkbox" disabled aria-describedby="duress-note"> Duress Fingerprint</label>
+                    <small id="duress-note">Unavailable with this integration.</small>
+                    <button class="fingerprint-ok" type="button" data-ok{% if run.state != "saved" %} disabled{% endif %}>OK</button>
+                    <button name="action" value="cancel" type="submit">Cancel</button>
+                </div>
+            </div>
+            <div class="fingerprint-review">
+                <p data-blocker{% if not capture_status.blocker %} hidden{% endif %}>
+                    <a data-blocker-link href="{{ capture_status.blocker.url|default:'#' }}" target="_blank" rel="noopener">Open blocking attempt</a>
+                    <span data-blocker-description>{{ capture_status.blocker.description }}</span>
+                </p>
+                {% if not remote_capture %}
+                    <p>Remote enrollment is disabled for Django Device.pk {{ run.enrollment.device_id }}. Add it to ATTENDANCE_K50_REMOTE_CAPTURE_DEVICES and restart Django.</p>
+                {% endif %}
+                <p>{{ mapping_message }}</p>
+                <p data-slot-help{% if not setup_required %} hidden{% endif %}>
+                    {% if setup_url %}<a href="{{ setup_url }}" data-slot-setup>Finger-slot configuration</a>
+                    {% else %}Ask a device administrator to configure the selected finger on this terminal.{% endif %}
+                </p>
+                <ol data-manual-guide{% if run.state != "manual" %} hidden{% endif %}>
+                    <li>At the selected K50, open <strong>User Management</strong>, find User ID {{ run.pin }}, and choose <strong>Edit → FP (Fingerprint)</strong>.</li>
+                    <li>Enroll the selected finger in the verified slot <strong data-manual-slot>{{ run.slot }}</strong>. Stop if the terminal would use another slot or overwrite an occupied slot.</li>
+                    <li>Save the fingerprint on the K50, then click <strong>Read and save fingerprint</strong> here.</li>
+                </ol>
+                <label data-replacement{% if run.state != "occupied" %} hidden{% endif %}>
+                    <input type="checkbox" name="replace"> Replace the fingerprint in this slot
+                </label>
+                <section data-owner-confirmation{% if not owner_confirmation_required %} hidden{% endif %}>
+                    <p>Match this employee to the exact User ID {{ run.pin }} on this terminal. Confirm the device-reported UID and record it on the local assignment.</p>
+                    <label><input type="checkbox" name="confirm_owner"> I verified the existing User ID, employee, and UID at this terminal.</label>
+                    {% if perms.attendance.change_deviceenrollment %}<a href="{{ pin_url }}">Review local UID</a>{% endif %}
+                </section>
+            </div>
+            <ul class="fingerprint-outcomes" aria-live="polite">
+                <li>User registered on device <strong data-registered>{{ run.registered|yesno:"Yes,Pending" }}</strong></li>
+                <li>Fingerprint verified on device <strong data-verified>{{ run.verified|yesno:"Yes,Pending" }}</strong></li>
+                <li>Fingerprint saved locally <strong data-saved>{% if run.state == "saved" %}Yes{% else %}Pending{% endif %}</strong></li>
+            </ul>
+        </div>
+    </form>
+</dialog>
+{{ capture_status|json_script:"fingerprint-status" }}
+<script defer src="{% static 'js/fingerprint-capture.js' %}?v=3"></script>
+{% endblock %}

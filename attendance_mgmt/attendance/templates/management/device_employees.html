@@ -1,0 +1,25 @@
+{% extends "management/base.html" %}
+{% block title %}Assigned employees · AttendFlow{% endblock %}
+{% block content %}
+<div class="page-header">
+    <div><h2 class="page-title">{{ device.name }}</h2><p>{{ device.branch|default_if_none:"Branch not assigned" }}</p></div>
+    <a href="/" class="btn btn-secondary">Back to Devices</a>
+</div>
+<section class="panel-card management-panel">
+    <h3>Assigned employees</h3>
+    <div class="table-wrap">
+        <table class="management-table">
+            <thead><tr><th scope="col">Employee ID</th><th scope="col">Name</th><th scope="col">Branch</th><th scope="col">Department</th></tr></thead>
+            <tbody>
+                {% for employee in employees %}
+                    <tr>
+                        <td>{{ employee.pk }}</td><td><a href="{% url 'employee_details' employee.pk %}">{{ employee }}</a></td>
+                        <td>{{ employee.branch|default_if_none:"Not assigned" }}{% if employee.branch_id != device.branch_id %} <small>Branch mismatch</small>{% endif %}</td>
+                        <td>{{ employee.department|default_if_none:"Not assigned" }}</td>
+                    </tr>
+                {% empty %}<tr><td colspan="4">No employees assigned.</td></tr>{% endfor %}
+            </tbody>
+        </table>
+    </div>
+</section>
+{% endblock %}

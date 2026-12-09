@@ -1,0 +1,12 @@
+{% if perms.attendance.view_branch %}
+    <a href="{% url 'branches' %}" {% if request.path|slice:':10' == '/branches/' %}class="is-active" aria-current="page"{% endif %}>Branches</a>
+{% endif %}
+{% if perms.attendance.view_department %}
+    <a href="{% url 'departments' %}" {% if request.path|slice:':13' == '/departments/' %}class="is-active" aria-current="page"{% endif %}>Departments</a>
+{% endif %}
+{% if perms.attendance.view_employee %}
+    <a href="{% url 'employees' %}" {% if request.path|slice:':11' == '/employees/' %}class="is-active" aria-current="page"{% endif %}>Employees</a>
+{% endif %}
+{% if perms.attendance.import_cms %}
+    <a href="{% url 'cms_import' %}" {% if request.path == '/cms-import/' %}class="is-active" aria-current="page"{% endif %}>Import from CMS</a>
+{% endif %}

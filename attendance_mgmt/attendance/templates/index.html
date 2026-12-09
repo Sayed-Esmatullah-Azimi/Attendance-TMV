@@ -62,6 +62,7 @@
                 <tr>
                     <th class="th">No.</th>
                     <th class="th">Name</th>
+                    <th class="th">Branch</th>
                     <th class="th">IP</th>
                     <th class="th">Password</th>
                     <th class="th">Connection</th>
@@ -74,6 +75,7 @@
                     <tr id="device" data-device-row data-device-id="{{ device.id }}" data-device-name="{{ device.name }}">
                         <td><span class="serial-badge">{{ forloop.counter }}</span></td>
                         <td><strong>{{ device.name }}</strong></td>
+                        <td>{{ device.branch|default_if_none:"Branch not assigned" }}</td>
                         <td>{{ device.ip }}</td>
                         <td>{{ device.password }}</td>
                         <td class="status-cell">
@@ -91,6 +93,12 @@
                         <td>
                             <div class="action-group">
                                 <a href="/fetch-attendance/{{ device.id }}" class="btn btn-sm">Fetch Attendance</a>
+                                {% if perms.attendance.view_device and perms.attendance.view_employee and perms.attendance.view_deviceenrollment %}
+                                    <a href="{% url 'device_employees' device.pk %}" class="btn btn-sm">Assigned Employees</a>
+                                {% endif %}
+                                {% if user.is_staff and perms.attendance.change_device %}
+                                    <a href="{% url 'admin:attendance_device_change' device.pk %}" class="btn btn-sm">Edit Device</a>
+                                {% endif %}
                                 <button type="button" class="again-connect btn-sm" data-again-connect>Again Connect</button>
                                 <button type="button" class="again-fetch btn-sm" data-again-fetch>Again Fetch</button>
                             </div>

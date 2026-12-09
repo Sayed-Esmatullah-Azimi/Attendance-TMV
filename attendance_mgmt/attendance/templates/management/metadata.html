@@ -1,0 +1,5 @@
+<dl class="management-metadata">
+    <div><dt>Record ID</dt><dd>{{ record.pk }}</dd></div>
+    <div><dt>Created</dt><dd>{{ record.created_at|date:"Y-m-d H:i:s"|default:"—" }}</dd></div>
+    <div><dt>Updated</dt><dd>{{ record.updated_at|date:"Y-m-d H:i:s"|default:"—" }}</dd></div>
+</dl>

@@ -1,3 +1,344 @@
 from django import forms
+from django.contrib.auth.hashers import make_password
+from django.db.models import Q
+from django.views.decorators.debug import sensitive_variables
+
+from .fingerprint_targets import eligible_devices
+from .models import Branch, Department, Device, DeviceEnrollment, Employee, TerminalProfile
+
+
+EMPLOYEE_SECTIONS = {
+    "Organization": ("branch", "department", "position", "employment_status"),
+    "Employment": ("staff", "salary_staff", "salary_job_title", "job_type", "contract_type",
+                   "manager", "job_id", "hire_date", "terminated_date", "is_foreign_employee",
+                   "goverment_employee"),
+    "Personal information": ("father_name", "date_of_birth", "gender", "marital_status", "photo",
+                             "national_id", "nationality", "ethnicity", "blood_group", "disability",
+                             "disability_status", "tin_number"),
+    "Contact and address": ("phone_number", "email", "corporate_email", "address_id",
+                            "province", "district", "village"),
+    "Qualifications": ("education_level", "major", "experience", "cover_letter"),
+}
+EMPLOYEE_MAIN = ("user_id", "name", "role", "verification_mode", "fingerprint", "card_number", "password")
+
+
+class ManagementForm(forms.ModelForm):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        for field in self.fields.values():
+            if isinstance(field, forms.DateField):
+                field.widget = forms.DateInput(
+                    format="%Y-%m-%d", attrs={"type": "date", "data-hr-date": "true"},
+                )
+            elif isinstance(field, forms.CharField):
+                field.strip = False
+
+    def clean(self):
+        values = super().clean()
+        for name, field in self.fields.items():
+            if isinstance(field, forms.CharField) and field.required and not values.get(name, "").strip():
+                if name not in self.errors:
+                    self.add_error(name, "This field is required.")
+        return values
+
+
+class BranchForm(ManagementForm):
+    class Meta:
+        model = Branch
+        fields = "__all__"
+
+
+class DepartmentForm(ManagementForm):
+    class Meta:
+        model = Department
+        fields = ("department_name", "department_name_tr", "branch", "parent_department",
+                  "type", "department_head", "alternative_department_head")
+
+    def __init__(self, *args, can_view_employees=False, fixed_branch=None, fixed_parent=None,
+                 scoped=False, **kwargs):
+        super().__init__(*args, **kwargs)
+        if scoped:
+            for name, value in (("branch", fixed_branch), ("parent_department", fixed_parent)):
+                self.initial[name] = value
+                self.fields[name].disabled = True
+        if not can_view_employees:
+            del self.fields["department_head"]
+            del self.fields["alternative_department_head"]
+
+
+class CMSLongTextField(forms.CharField):
+    def has_changed(self, initial, data):
+        def normalize(value):
+            return (value or "").replace("\r\n", "\n").replace("\r", "\n")
+
+        return super().has_changed(normalize(initial), normalize(data))
+
+
+class BranchChoiceWidget:
+    def create_option(self, name, value, *args, **kwargs):
+        option = super().create_option(name, value, *args, **kwargs)
+        if hasattr(value, "instance"):
+            branch_id = value.instance.branch_id
+            option["attrs"]["data-choice-branch"] = "" if branch_id is None else str(branch_id)
+        return option
+
+
+class DepartmentSelect(BranchChoiceWidget, forms.Select):
+    pass
+
+
+class DeviceCheckboxes(BranchChoiceWidget, forms.CheckboxSelectMultiple):
+    pass
+
+
+class DepartmentChoiceField(forms.ModelChoiceField):
+    def label_from_instance(self, department):
+        label = department.branch if department.branch_id is not None else "Shared"
+        return f"{department} ({label})"
+
+
+class DeviceChoiceLabels:
+    def label_from_instance(self, device):
+        return device.assignment_label
+
+
+class DeviceChoiceField(DeviceChoiceLabels, forms.ModelChoiceField):
+    pass
+
+
+class DeviceMultipleChoiceField(DeviceChoiceLabels, forms.ModelMultipleChoiceField):
+    pass
+
+
+class EmployeeForm(ManagementForm):
+    user_id = forms.CharField(
+        label="User ID", max_length=64,
+        help_text="Used for new assignments. Existing terminal PINs can be edited per device.",
+    )
+    name = forms.CharField(label="Name", max_length=201)
+    role = forms.ChoiceField(label="User Role", choices=TerminalProfile.Role.choices)
+    verification_mode = forms.ChoiceField(label="Verification Mode", choices=TerminalProfile.Verification.choices)
+    card_number = forms.CharField(label="Card Number", max_length=64, required=False)
+    password = forms.CharField(
+        label="Password", max_length=128, required=False,
+        widget=forms.PasswordInput(attrs={"autocomplete": "new-password"}),
+    )
+    department = DepartmentChoiceField(
+        queryset=Department.objects.select_related("branch"), required=False, widget=DepartmentSelect,
+        empty_label="Not assigned",
+    )
+    add_devices = DeviceMultipleChoiceField(
+        queryset=Device.objects.none(), required=False, widget=DeviceCheckboxes, label="Add devices",
+    )
+    remove_devices = DeviceMultipleChoiceField(
+        queryset=Device.objects.none(), required=False, widget=forms.CheckboxSelectMultiple,
+        label="Remove existing assignments",
+    )
+    keep_outside_devices = forms.BooleanField(
+        required=False, label="Keep the remaining assignments outside the selected branch",
+    )
+
+    class Meta:
+        model = Employee
+        fields = tuple(name for section in EMPLOYEE_SECTIONS.values() for name in section)
+        field_classes = {"cover_letter": CMSLongTextField}
+
+    def __init__(self, *args, user, department_context=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.department_context = department_context
+        self.profile = getattr(self.instance, "terminal_profile", None) if self.instance.pk is not None else None
+        self.initial.update({
+            "name": str(self.instance).strip(),
+            "user_id": self.profile.user_id if self.profile else "",
+            "role": self.profile.role if self.profile else TerminalProfile.Role.USER,
+            "verification_mode": self.profile.verification_mode if self.profile else TerminalProfile.Verification.FINGERPRINT,
+            "card_number": self.profile.card_number if self.profile else "",
+        })
+        self.fields["name"].strip = True
+        if self.profile and self.profile.password_hash:
+            self.fields["password"].help_text = "Leave blank to keep the saved password."
+        self.original_branch_id = self.instance.branch_id
+        self.original_department_id = self.instance.department_id
+        self.fields["branch"].empty_label = "Not assigned"
+        if self.instance._state.adding:
+            self.fields["branch"].required = self.fields["department"].required = True
+        if department_context is not None:
+            for name, value in (("branch", department_context.branch_id), ("department", department_context.pk)):
+                self.initial[name] = value
+                self.fields[name].disabled = True
+            self.fields["branch"].required = department_context.branch_id is not None
+
+        self.can_view_assignments = user.has_perm("attendance.view_deviceenrollment")
+        self.assignments = []
+        if self.can_view_assignments and not self.instance._state.adding:
+            self.assignments = list(self.instance.enrollments.select_related("device__branch"))
+        linked_ids = {assignment.device_id for assignment in self.assignments}
+        if self.can_view_assignments and user.has_perm("attendance.add_deviceenrollment"):
+            self.fields["add_devices"].queryset = Device.objects.select_related("branch").filter(
+                branch__isnull=False,
+            ).exclude(pk__in=linked_ids).order_by("name", "pk")
+        else:
+            del self.fields["add_devices"]
+        if self.assignments and user.has_perm("attendance.delete_deviceenrollment"):
+            self.fields["remove_devices"].queryset = Device.objects.select_related("branch").filter(
+                pk__in=linked_ids,
+            ).order_by("name", "pk")
+        else:
+            del self.fields["remove_devices"]
+        if not self.assignments:
+            del self.fields["keep_outside_devices"]
+
+    @property
+    def kept_outside_assignments(self):
+        branch = self["branch"].value()
+        return [assignment for assignment in self.assignments
+                if ("" if assignment.device.branch_id is None else str(assignment.device.branch_id))
+                != ("" if branch is None else str(branch))]
+
+    @sensitive_variables("values")
+    def clean(self):
+        values = super().clean()
+        branch = values.get("branch")
+        branch_id = branch.pk if branch else None
+        department = values.get("department")
+        if self.department_context is not None:
+            for name, expected in (("branch", branch_id), ("department", self.department_context.pk)):
+                if name in self.data and self.data.get(name) != ("" if expected is None else str(expected)):
+                    self.add_error(None, "The selected department and branch must match the tree location.")
+                    break
+        if department and department.branch_id is not None and department.branch_id != branch_id:
+            if (branch_id, department.pk) != (self.original_branch_id, self.original_department_id):
+                self.add_error("department", "Choose a department from the selected branch or a shared department.")
+
+        if any(device.branch_id != branch_id for device in values.get("add_devices", ())):
+            self.add_error("add_devices", "Choose devices from the selected branch.")
+        user_id = values.get("user_id")
+        if user_id and not user_id.strip():
+            self.add_error("user_id", "Enter a valid User ID.")
+        if user_id:
+            mode = values.get("verification_mode")
+            if mode == TerminalProfile.Verification.CARD and not values.get("card_number", "").strip():
+                self.add_error("card_number", "Enter a card number for card verification.")
+            if mode == TerminalProfile.Verification.PASSWORD and not values.get("password") and not (
+                self.profile and self.profile.password_hash
+            ):
+                self.add_error("password", "Enter a password for password verification.")
+            if "add_devices" in values and DeviceEnrollment.objects.filter(
+                device__in=values["add_devices"], user_id=user_id,
+            ).exists():
+                self.add_error("user_id", "This User ID is already assigned on a selected device.")
+        if "branch" in values and branch_id != self.original_branch_id:
+            removed = {device.pk for device in values.get("remove_devices", ())}
+            if any(assignment.device_id not in removed and assignment.device.branch_id != branch_id
+                   for assignment in self.assignments):
+                if not values.get("keep_outside_devices"):
+                    self.add_error("keep_outside_devices", "Choose whether to keep or remove these assignments.")
+        return values
+
+    def clean_name(self):
+        name = self.cleaned_data["name"]
+        if name != self.initial["name"]:
+            parts = name.split(maxsplit=1)
+            if any(len(part) > 100 for part in parts):
+                raise forms.ValidationError("The first word and remaining name can each contain up to 100 characters.")
+        return name
+
+    def save(self, commit=True):
+        if self.instance._state.adding or "name" in self.changed_data:
+            parts = self.cleaned_data["name"].split(maxsplit=1)
+            self.instance.first_name = parts[0]
+            self.instance.last_name = parts[1] if len(parts) == 2 else ""
+        return super().save(commit=commit)
+
+    @sensitive_variables()
+    def _save_m2m(self):
+        super()._save_m2m()
+        # These explicit choices leave all other assignments and their PINs intact.
+        removed = [device.pk for device in self.cleaned_data.get("remove_devices", ())]
+        if removed:
+            self.instance.enrollments.filter(device_id__in=removed).delete()
+        user_id = self.cleaned_data.get("user_id")
+        if user_id:
+            profile = self.profile or TerminalProfile(employee=self.instance)
+            profile.user_id = user_id
+            profile.role = self.cleaned_data["role"]
+            profile.verification_mode = self.cleaned_data["verification_mode"]
+            profile.card_number = self.cleaned_data["card_number"]
+            if self.cleaned_data["password"]:
+                profile.password_hash = make_password(self.cleaned_data["password"])
+            profile.save()
+        for device in self.cleaned_data.get("add_devices", ()):
+            self.instance.enrollments.create(device=device, user_id=user_id or None)
+
+    def clean_email(self):
+        value = self.cleaned_data["email"]
+        if value and Employee.objects.filter(email=value).exclude(pk=self.instance.pk).exists():
+            raise forms.ValidationError("An employee already uses this email address.")
+        return value
+
+
+class DeviceEnrollmentForm(ManagementForm):
+    device = DeviceChoiceField(
+        queryset=Device.objects.none(), empty_label="Select a terminal",
+        error_messages={"invalid_choice": "Select an unlinked device at the employee’s branch."},
+    )
+
+    class Meta:
+        model = DeviceEnrollment
+        fields = ("device", "user_id", "uid")
+        labels = {"user_id": "Terminal User ID / PIN", "uid": "Internal device UID"}
+        help_texts = {"uid": "Optional terminal user UID. The device itself has a separate Device ID."}
+
+    def __init__(self, *args, user, **kwargs):
+        super().__init__(*args, **kwargs)
+        if self.instance._state.adding:
+            employee = self.instance.employee
+            self.fields["device"].queryset = eligible_devices(
+                user, employee.branch_id, employee.pk,
+            ).filter(assigned_to_employee=False)
+        else:
+            self.fields["device"].queryset = Device.objects.select_related("branch").filter(pk=self.instance.device_id)
+            self.fields["device"].disabled = True
+
+    @property
+    def assignments(self):
+        return self.instance.employee.enrollments.select_related("device__branch")
+
+    @property
+    def empty_reason(self):
+        branch_id = self.instance.employee.branch_id
+        if branch_id is None:
+            return "no_branch"
+        if self.fields["device"].queryset.exists():
+            return ""
+        if self.assignments.filter(device__branch_id=branch_id).exists():
+            return "all_linked"
+        return "no_devices"
+
+    def clean_user_id(self):
+        value = self.cleaned_data["user_id"]
+        if value is not None and not value.strip():
+            return None
+        return value
+
+    def clean(self):
+        values = super().clean()
+        if self.instance.pk and {"user_id", "uid"}.intersection(self.changed_data):
+            if self.instance.fingerprints.exists():
+                raise forms.ValidationError("This assignment has saved fingerprints. Its verified identity cannot be changed here.")
+        return values
+
+
+class CMSImportForm(forms.Form):
+    branches = forms.FileField(label="Branches CSV", widget=forms.FileInput(attrs={"accept": ".csv"}))
+    departments = forms.FileField(label="Departments CSV", widget=forms.FileInput(attrs={"accept": ".csv"}))
+    employees = forms.FileField(label="Employees CSV", widget=forms.FileInput(attrs={"accept": ".csv"}))
+    preview_token = forms.CharField(required=False, widget=forms.HiddenInput)
+
+    def __init__(self, *args, table=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        if table is not None:
+            for name in self.fields.keys() - {table, "preview_token"}:
+                del self.fields[name]
 
 

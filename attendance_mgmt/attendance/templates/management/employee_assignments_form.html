@@ -1,0 +1,38 @@
+<section class="management-section">
+    <h3>Assigned devices</h3>
+    <p>Assignments are saved locally. Terminal enrollment status is unverified.</p>
+    {% with outside=form.kept_outside_assignments %}
+        {% if form.assignments %}
+            <ul>
+                {% for assignment in form.assignments %}
+                    <li data-device-branch="{{ assignment.device.branch_id|default_if_none:'' }}">
+                        {{ assignment.device.assignment_label }} · PIN {{ assignment.user_id|default:"Not assigned" }}
+                        <strong data-branch-mismatch{% if assignment not in outside %} hidden{% endif %}>Branch mismatch</strong>
+                    </li>
+                {% endfor %}
+            </ul>
+        {% endif %}
+        {% if form.keep_outside_devices %}
+            <div data-keep-outside{% if not outside and not form.keep_outside_devices.errors %} hidden{% endif %}>
+                {{ form.keep_outside_devices }} {{ form.keep_outside_devices.label_tag }}
+                {{ form.keep_outside_devices.errors }}
+            </div>
+        {% endif %}
+    {% endwith %}
+    {% if form.add_devices %}
+        <fieldset>
+            <legend>{{ form.add_devices.label }}</legend>
+            {{ form.add_devices.errors }}
+            {{ form.add_devices }}
+            <p data-no-available-devices hidden></p>
+        </fieldset>
+    {% endif %}
+    {% if form.remove_devices %}
+        <fieldset>
+            <legend>{{ form.remove_devices.label }}</legend>
+            <p>Check only the devices whose local assignments and PINs you want to remove.</p>
+            {{ form.remove_devices.errors }}
+            {{ form.remove_devices }}
+        </fieldset>
+    {% endif %}
+</section>

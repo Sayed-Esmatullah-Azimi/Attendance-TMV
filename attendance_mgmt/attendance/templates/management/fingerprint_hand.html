@@ -1,0 +1,25 @@
+<svg class="fingerprint-hand" viewBox="0 0 168 198" focusable="false" role="presentation">
+    <g {% if side == "right" %}transform="translate(168 0) scale(-1 1)"{% endif %}>
+        <path class="fingerprint-palm" d="M40 103c13-8 37-9 54-2 16 7 26 19 25 36-1 19-14 43-35 49-17 4-41 1-54-9-13-9-19-27-16-45 2-14 10-23 26-29Z" />
+        {% for key, label in fingers.items %}
+            {% if key|slice:':4' == side or key|slice:':5' == side %}
+                <g class="fingerprint-finger" role="radio" aria-label="{{ label }}" data-finger="{{ key }}"
+                   data-slot-ready="{% if key in mapped_fingers %}true{% else %}false{% endif %}"
+                   aria-checked="{% if selected_finger == key %}true{% else %}false{% endif %}" tabindex="0">
+                    {% if 'thumb' in key %}
+                        <path d="M124 131c6-4 17-11 23-16 11-7 21 6 13 14l-21 24c-8 9-21 5-23-5-2-6 2-12 8-17Z" />
+                    {% elif 'index' in key %}
+                        <path d="M99 87l19-49c3-9 16-7 19 0 2 4 0 7-1 11l-13 47c-4 13-28 7-24-9Z" />
+                    {% elif 'middle' in key %}
+                        <path d="M69 82l9-63c2-12 21-12 24 0l-9 68c-2 14-26 12-24-5Z" />
+                    {% elif 'ring' in key %}
+                        <path d="M42 82l1-53c0-14 22-16 24-3l-2 58c-1 16-23 14-23-2Z" />
+                    {% else %}
+                        <path d="M15 87l-4-35c-2-13 18-16 21-4l5 36c2 16-20 18-22 3Z" />
+                    {% endif %}
+                </g>
+            {% endif %}
+        {% endfor %}
+    </g>
+    <text x="{% if side == 'right' %}101{% else %}66{% endif %}" y="154" text-anchor="middle">{{ initial }}</text>
+</svg>

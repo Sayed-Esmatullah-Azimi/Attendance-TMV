@@ -1,0 +1,73 @@
+{% extends "management/base.html" %}
+{% block title %}Employee details · AttendFlow{% endblock %}
+{% block content %}
+<div class="page-header">
+    <h2 class="page-title">{{ employee }}</h2>
+    <div class="management-actions">
+        <a class="btn btn-secondary" href="{% url 'employees' %}">Back to Employees</a>
+        {% if perms.attendance.change_employee %}<a class="btn btn-success" href="{% url 'edit_employee' employee.pk %}">Edit Employee</a>{% endif %}
+    </div>
+</div>
+<div class="panel-card management-panel">
+    {% include "management/metadata.html" with record=employee %}
+    <section class="management-section">
+        <h3>Terminal settings</h3>
+        <p><strong>Branch</strong> {{ employee.branch|default_if_none:"Not assigned" }}<br>
+            <strong>Department</strong> {{ department_path|default_if_none:"Not assigned" }}</p>
+        <dl class="management-grid">
+            <div><dt>User ID</dt><dd>{{ profile.user_id|default:"Not configured" }}</dd></div>
+            <div><dt>User Role</dt><dd>{{ profile.get_role_display|default:"Not configured" }}</dd></div>
+            <div><dt>Verification Mode</dt><dd>{{ profile.get_verification_mode_display|default:"Not configured" }}</dd></div>
+            <div><dt>Fingerprint</dt><dd>{% if has_verified_fingerprint %}Saved fingerprints available{% else %}Pending enrollment{% endif %}</dd></div>
+        </dl>
+        <p>Role and verification mode are local settings. Capture the fingerprint at the assigned terminal.</p>
+    </section>
+    {% for label, fields in sections.items %}
+        <details class="management-section"{% if forloop.first %} open{% endif %}>
+            <summary>{{ label }}</summary>
+            <dl class="management-grid">
+                {% for name, value in fields %}<div><dt>{{ name|capfirst }}</dt><dd class="management-value">{% if name == "branch" or name == "department" %}{{ value|default_if_none:"Not assigned" }}{% else %}{{ value|default_if_none:"—" }}{% endif %}</dd></div>{% endfor %}
+            </dl>
+        </details>
+    {% endfor %}
+</div>
+{% if perms.attendance.view_deviceenrollment %}
+    <section class="panel-card management-panel">
+        <div class="management-actions">
+            <h3>Assigned devices</h3>
+            {% if perms.attendance.add_deviceenrollment %}<a class="btn" href="{% url 'add_enrollment' employee.pk %}">Link Terminal</a>{% endif %}
+        </div>
+        <p>Assignments are saved locally. Terminal enrollment status is unverified.</p>
+        <div class="table-wrap">
+            <table class="management-table">
+                <thead><tr><th scope="col">Device and branch</th><th scope="col">User ID / PIN</th><th scope="col">Internal UID</th>{% if perms.attendance.change_deviceenrollment %}<th scope="col">Actions</th>{% endif %}</tr></thead>
+                <tbody>
+                    {% for enrollment in enrollments %}
+                        <tr>
+                            <td>{{ enrollment.device.assignment_label }}{% if enrollment.outside_employee_branch %} <strong>Branch mismatch</strong>{% endif %}
+                                <ul>
+                                    {% for fingerprint in enrollment.fingerprints.all %}
+                                        <li>{{ fingerprint.finger_label }} · slot {{ fingerprint.slot }} · verified {{ fingerprint.captured_at|date:"Y-m-d H:i:s" }}</li>
+                                    {% empty %}<li>Pending enrollment</li>{% endfor %}
+                                </ul>
+                            </td>
+                            <td>{{ enrollment.user_id|default:"Not assigned" }}</td><td>{{ enrollment.uid|default_if_none:"—" }}</td>
+                            {% if perms.attendance.change_deviceenrollment %}<td><a class="btn btn-sm" href="{% url 'edit_enrollment' employee.pk enrollment.pk %}">Edit PIN</a></td>{% endif %}
+                        </tr>
+                    {% empty %}<tr><td colspan="{% if perms.attendance.change_deviceenrollment %}4{% else %}3{% endif %}">No devices assigned.</td></tr>{% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </section>
+{% endif %}
+{% if pending_captures %}
+    <section class="panel-card management-panel">
+        <h3>Fingerprint operations</h3>
+        <ul>
+            {% for capture in pending_captures %}
+                <li><a href="{% url 'fingerprint_capture' capture.pk %}">{{ capture.enrollment.device.name }} · {{ capture.get_state_display }}</a></li>
+            {% endfor %}
+        </ul>
+    </section>
+{% endif %}
+{% endblock %}

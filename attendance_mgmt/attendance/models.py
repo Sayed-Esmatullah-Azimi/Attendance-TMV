@@ -1,5 +1,9 @@
+import uuid
+
+from django.conf import settings
 from django.db import models
 from django.core.exceptions import ValidationError
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.utils import timezone
 
 
@@ -14,9 +18,16 @@ class Device(models.Model):
     name = models.CharField(max_length=255)
     ip = models.GenericIPAddressField()
     password = models.CharField(max_length=255)
+    branch = models.ForeignKey("Branch", on_delete=models.PROTECT, null=True, blank=True,
+                               related_name="devices")
+    finger_slot_map = models.JSONField(default=dict, blank=True, editable=False)
 
     def __str__(self):
         return self.name
+
+    @property
+    def assignment_label(self):
+        return f"{self.name} ({self.branch if self.branch_id is not None else 'Branch not assigned'})"
 
 class APIUser(models.Model):
     username = models.CharField(max_length=255)
@@ -232,4 +243,273 @@ class AutoFetchDeviceStatus(models.Model):
 
     def __str__(self):
         return f"{self.device_name_snapshot} - {self.get_final_status_display()}"
+
+
+def cms_choices(*values):
+    return [(value, value) for value in values]
+
+
+class Branch(models.Model):
+    branch_id = models.BigAutoField(primary_key=True)
+    type = models.CharField(max_length=15, choices=cms_choices(
+        "school", "campus", "head office", "training center", "kindergarten", "primary school",
+    ))
+    branch_type = models.CharField(max_length=10, choices=cms_choices("central", "provincial"),
+                                   default="central", db_default="central")
+    branch_name = models.CharField(max_length=100, null=True, blank=True)
+    branch_name_tr = models.CharField(max_length=100, null=True, blank=True)
+    branch_name_dr = models.CharField(max_length=100, null=True, blank=True)
+    branch_name_ps = models.CharField(max_length=100, null=True, blank=True)
+    code = models.CharField(max_length=10, null=True, blank=True, unique=True, db_collation="nocase")
+    branch_code = models.CharField(max_length=45, null=True, blank=True)
+    filename = models.CharField(max_length=255, null=True, blank=True)
+    province = models.CharField(max_length=45, null=True, blank=True)
+    school_region = models.CharField(max_length=5, choices=cms_choices("north", "south"),
+                                     null=True, blank=True)
+    phone_number = models.CharField(max_length=45, null=True, blank=True)
+    email = models.CharField(max_length=45, null=True, blank=True)
+    established_date = models.DateField(null=True, blank=True)
+    status = models.CharField(max_length=8, choices=cms_choices("Active", "Inactive"),
+                              null=True, blank=True)
+    school_type = models.CharField(max_length=255, null=True, blank=True)
+    language = models.CharField(max_length=5, choices=cms_choices("dr", "en", "tr", "ps", "other"),
+                                default="dr", db_default="dr")
+    school_id = models.PositiveBigIntegerField(null=True, blank=True, db_index=True)
+    finance_code = models.CharField(max_length=255, null=True, blank=True)
+    school_principal = models.CharField(max_length=255, null=True, blank=True)
+    school_principal_id = models.PositiveBigIntegerField(null=True, blank=True, db_index=True)
+    transaction_code = models.CharField(max_length=255, null=True, blank=True)
+    serial_no = models.BigIntegerField(null=True, blank=True)
+    refund_serial_no = models.IntegerField(
+        null=True, blank=True, default=0, db_default=0,
+        validators=[MinValueValidator(-(2 ** 31)), MaxValueValidator(2 ** 31 - 1)],
+    )
+    transaction_allow_date = models.DateField(null=True, blank=True)
+    finance_pathname = models.CharField(max_length=255, null=True, blank=True)
+    created_at = models.DateTimeField(null=True, blank=True, editable=False)
+    updated_at = models.DateTimeField(null=True, blank=True, editable=False)
+
+    class Meta:
+        db_table = "branches"
+        ordering = ["branch_name", "branch_id"]
+
+    def __str__(self):
+        return self.branch_name or self.branch_name_dr or self.branch_name_tr or f"Branch {self.pk}"
+
+
+# The CMS provides lookup indexes on these columns. The import validates in-scope
+# references after reading all three tables, including forward references.
+class Department(models.Model):
+    department_id = models.BigAutoField(primary_key=True)
+    department_name = models.CharField(max_length=255)
+    department_name_tr = models.CharField(max_length=255, null=True, blank=True)
+    branch = models.ForeignKey(Branch, db_column="branch_id", on_delete=models.PROTECT,
+                               db_constraint=False, null=True, blank=True)
+    type = models.CharField(max_length=255, null=True, blank=True)
+    created_at = models.DateTimeField(null=True, blank=True, editable=False)
+    updated_at = models.DateTimeField(null=True, blank=True, editable=False)
+    department_head = models.ForeignKey(
+        "Employee", db_column="department_head", on_delete=models.PROTECT,
+        db_constraint=False, null=True, blank=True, related_name="headed_departments",
+    )
+    alternative_department_head = models.ForeignKey(
+        "Employee", db_column="alternative_department_head", on_delete=models.PROTECT,
+        db_constraint=False, null=True, blank=True, related_name="alternate_headed_departments",
+    )
+    parent_department = models.ForeignKey(
+        "self", db_column="parent_department", on_delete=models.PROTECT,
+        db_constraint=False, null=True, blank=True, related_name="children",
+    )
+
+    class Meta:
+        db_table = "departments"
+        ordering = ["department_name", "department_id"]
+
+    def __str__(self):
+        return self.department_name
+
+    def clean(self):
+        seen = {self.pk}
+        parent_id = self.parent_department_id
+        while parent_id is not None:
+            if parent_id in seen:
+                raise ValidationError({"parent_department": "Choose a parent outside this hierarchy cycle."})
+            seen.add(parent_id)
+            parent_id = Department.objects.filter(pk=parent_id).values_list(
+                "parent_department_id", flat=True,
+            ).first()
+
+
+class Employee(models.Model):
+    employee_id = models.BigAutoField(primary_key=True)
+    first_name = models.CharField(max_length=100)
+    last_name = models.CharField(max_length=100)
+    father_name = models.CharField(max_length=100, null=True, blank=True)
+    date_of_birth = models.DateField(null=True, blank=True)
+    gender = models.CharField(max_length=6, choices=cms_choices("Male", "Female", "Other"),
+                              null=True, blank=True)
+    photo = models.CharField(max_length=255, null=True, blank=True)
+    marital_status = models.CharField(max_length=8, choices=cms_choices(
+        "Single", "Married", "Engaged", "Divorced", "Widowed",
+    ), null=True, blank=True)
+    national_id = models.CharField(max_length=20, null=True, blank=True)
+    hire_date = models.DateField(null=True, blank=True)
+    employment_status = models.CharField(max_length=18, choices=cms_choices(
+        "Active", "Hiring in Progress", "Terminated", "On Leave", "Resigned",
+    ), null=True, blank=True)
+    department = models.ForeignKey(Department, db_column="department_id", on_delete=models.PROTECT,
+                                   db_constraint=False, null=True, blank=True)
+    job_id = models.PositiveBigIntegerField(null=True, blank=True, db_index=True)
+    position = models.CharField(max_length=255, null=True, blank=True)
+    manager = models.ForeignKey("self", db_column="manager_id", on_delete=models.PROTECT,
+                                db_constraint=False, null=True, blank=True, related_name="reports")
+    phone_number = models.CharField(max_length=50, null=True, blank=True)
+    email = models.CharField(max_length=50, null=True, blank=True, db_collation="nocase")
+    address_id = models.PositiveBigIntegerField(null=True, blank=True, db_index=True)
+    staff = models.CharField(max_length=100, null=True, blank=True)
+    salary_staff = models.CharField(max_length=255, null=True, blank=True)
+    salary_job_title = models.CharField(max_length=255, null=True, blank=True)
+    job_type = models.CharField(max_length=100, null=True, blank=True)
+    major = models.CharField(max_length=100, null=True, blank=True)
+    experience = models.CharField(max_length=100, null=True, blank=True)
+    corporate_email = models.CharField(max_length=255, null=True, blank=True)
+    contract_type = models.CharField(max_length=45, null=True, blank=True)
+    nationality = models.CharField(max_length=100, null=True, blank=True)
+    ethnicity = models.CharField(max_length=255, null=True, blank=True)
+    province = models.CharField(max_length=100, null=True, blank=True)
+    district = models.CharField(max_length=100, null=True, blank=True)
+    village = models.CharField(max_length=100, null=True, blank=True)
+    education_level = models.CharField(max_length=100, null=True, blank=True)
+    goverment_employee = models.CharField("government employee", max_length=45, null=True, blank=True)
+    disability = models.CharField(max_length=45, null=True, blank=True)
+    disability_status = models.CharField(max_length=45, null=True, blank=True)
+    tin_number = models.CharField(max_length=45, null=True, blank=True)
+    blood_group = models.CharField(max_length=255, null=True, blank=True)
+    terminated_date = models.DateField(null=True, blank=True)
+    cover_letter = models.TextField(null=True, blank=True)
+    is_foreign_employee = models.BooleanField(default=False, db_default=False)
+    branch = models.ForeignKey(Branch, db_column="branch_id", on_delete=models.PROTECT,
+                               db_constraint=False, null=True, blank=True)
+    created_at = models.DateTimeField(null=True, blank=True, editable=False)
+    updated_at = models.DateTimeField(null=True, blank=True, editable=False)
+
+    class Meta:
+        db_table = "employees"
+        ordering = ["last_name", "first_name", "employee_id"]
+        constraints = [
+            models.UniqueConstraint(fields=["email"], condition=~models.Q(email=""),
+                                    name="employees_email_unique"),
+        ]
+
+    def __str__(self):
+        return " ".join(part for part in (self.first_name, self.last_name) if part)
+
+
+class TerminalProfile(models.Model):
+    class Role(models.TextChoices):
+        INVALID = "invalid", "Invalid"
+        USER = "user", "User"
+        ENROLLER = "enroller", "Enroller"
+        MANAGER = "manager", "Manager"
+        SUPPERVISOR = "supervisor", "Suppervisor"
+
+    class Verification(models.TextChoices):
+        FINGERPRINT = "fingerprint", "Fingerprint"
+        CARD = "card", "Card"
+        PASSWORD = "password", "Password"
+
+    employee = models.OneToOneField(Employee, on_delete=models.CASCADE, related_name="terminal_profile")
+    user_id = models.CharField(max_length=64)
+    role = models.CharField(max_length=16, choices=Role.choices, default=Role.USER)
+    verification_mode = models.CharField(max_length=16, choices=Verification.choices,
+                                         default=Verification.FINGERPRINT)
+    card_number = models.CharField(max_length=64, blank=True)
+    password_hash = models.CharField(max_length=255, blank=True, editable=False)
+
+
+class DeviceEnrollment(models.Model):
+    device = models.ForeignKey(Device, on_delete=models.PROTECT, related_name="enrollments")
+    employee = models.ForeignKey(Employee, on_delete=models.CASCADE, related_name="enrollments")
+    user_id = models.CharField("terminal User ID / PIN", max_length=64, null=True, blank=True)
+    uid = models.PositiveBigIntegerField("internal device UID", null=True, blank=True)
+    verified_pin = models.CharField(max_length=64, blank=True, editable=False)
+    verified_uid = models.PositiveBigIntegerField(null=True, editable=False)
+    verified_name = models.CharField(max_length=201, blank=True, editable=False)
+
+    class Meta:
+        ordering = ["device__name", "user_id"]
+        constraints = [
+            models.UniqueConstraint(fields=["device", "user_id"], name="unique_terminal_user_id"),
+            models.UniqueConstraint(fields=["device", "uid"], name="unique_terminal_uid"),
+            models.UniqueConstraint(fields=["device", "employee"], condition=models.Q(user_id__isnull=True),
+                                    name="unique_device_assignment_without_pin"),
+        ]
+
+    @property
+    def outside_employee_branch(self):
+        return self.device.branch_id != self.employee.branch_id
+
+
+class FingerprintCapture(models.Model):
+    class State(models.TextChoices):
+        READY = "ready", "Ready"
+        CONNECTING = "connecting", "Connecting to terminal"
+        OCCUPIED = "occupied", "Finger slot already enrolled"
+        WAITING = "waiting", "Waiting for fingerprint on device"
+        MANUAL = "manual", "Enroll on the terminal"
+        READING = "reading", "Reading fingerprint from terminal"
+        PENDING = "pending", "Fingerprint on device — local save pending"
+        SAVED = "saved", "Fingerprint saved locally"
+        CANCELLED = "cancelled", "Cancelled"
+        TIMEOUT = "timeout", "Timed out"
+        ERROR = "error", "Incomplete"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    enrollment = models.ForeignKey(DeviceEnrollment, on_delete=models.CASCADE, related_name="captures")
+    operator = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    pin = models.CharField(max_length=64)
+    created_at = models.DateTimeField(auto_now_add=True)
+    state = models.CharField(max_length=16, choices=State.choices, default=State.READY)
+    message = models.CharField(max_length=255, blank=True)
+    finger = models.CharField(max_length=24, blank=True)
+    slot = models.PositiveSmallIntegerField(null=True)
+    slot_approved = models.BooleanField(default=False)
+    planned_uid = models.PositiveIntegerField(null=True)
+    registered = models.BooleanField(default=False)
+    verified = models.BooleanField(default=False)
+    previous_digest = models.CharField(max_length=64, blank=True)
+    verified_digest = models.CharField(max_length=64, blank=True)
+    cancel_requested = models.BooleanField(default=False)
+
+    class Meta:
+        permissions = [("enroll_fingerprint", "Can enroll fingerprints on attendance terminals")]
+
+
+class FingerprintTemplate(models.Model):
+    enrollment = models.ForeignKey(DeviceEnrollment, on_delete=models.PROTECT, related_name="fingerprints")
+    slot = models.PositiveSmallIntegerField()
+    finger = models.CharField(max_length=24)
+    captured_at = models.DateTimeField()
+    ciphertext = models.BinaryField(editable=False)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["enrollment", "slot"], name="unique_enrollment_finger_slot"),
+        ]
+
+    @property
+    def finger_label(self):
+        return self.finger.replace("_", " ").capitalize()
+
+
+class CMSImportBaseline(models.Model):
+    table = models.CharField(max_length=20)
+    record_id = models.PositiveBigIntegerField()
+    field_digests = models.JSONField()
+
+    class Meta:
+        permissions = [("import_cms", "Can preview and apply CMS imports")]
+        constraints = [
+            models.UniqueConstraint(fields=["table", "record_id"], name="unique_cms_import_baseline"),
+        ]
 

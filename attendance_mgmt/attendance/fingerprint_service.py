@@ -1,0 +1,318 @@
+import hmac
+import os
+
+from django.db import DatabaseError, transaction
+from django.utils import timezone
+from django.views.decorators.debug import sensitive_variables
+
+from .fingerprint_config import fingerprint_configuration, template_context
+from .fingerprint_device import (
+    CaptureCancelled, DeviceBusy, DeviceStateError, PyzkFingerprintAdapter, UnsupportedCapture, exclusive_device,
+)
+from .fingerprint_slots import FINGERS, slot_mapping
+from .models import DeviceEnrollment, FingerprintCapture, FingerprintTemplate
+
+
+State = FingerprintCapture.State
+HARDWARE_STATES = (State.CONNECTING, State.WAITING, State.READING)
+ACTIVE_STATES = (*HARDWARE_STATES, State.MANUAL)
+DEVICE_BUSY = "This terminal already has an operation in progress."
+RECOVERY_REQUIRED = "The terminal did not confirm a return to normal verification. Check the terminal and retry recovery."
+TEMPLATE_PRESENT = "This slot now contains a fingerprint. Use Read and save fingerprint to verify it without rescanning."
+OWNER_CONFIRMATION = (
+    "This User ID already exists on the selected terminal. Verify the employee, exact PIN, and terminal UID, "
+    "then confirm ownership here. Use Review local UID if the assignment does not have the verified UID."
+)
+
+
+class EnrollmentProblem(Exception):
+    pass
+
+
+def remote_capture_enabled(device_id):
+    return str(device_id) in {
+        value.strip() for value in os.environ.get("ATTENDANCE_K50_REMOTE_CAPTURE_DEVICES", "").split(",")
+    }
+
+
+def terminal_attempts(device_id):
+    return FingerprintCapture.objects.filter(
+        enrollment__device_id=device_id, state__in=ACTIVE_STATES,
+    ).select_related("enrollment__employee").order_by("created_at", "pk")
+
+
+def terminal_activity(run):
+    device_id = run.enrollment.device_id
+    try:
+        with exclusive_device(device_id):
+            return terminal_attempts(device_id).exclude(pk=run.pk).first(), False
+    except DeviceBusy:
+        return terminal_attempts(device_id).exclude(pk=run.pk).first(), True
+
+
+@sensitive_variables()
+def template_key():
+    config = fingerprint_configuration()
+    if config.error:
+        raise EnrollmentProblem(config.error)
+    return config.material
+
+
+def update(run, **values):
+    FingerprintCapture.objects.filter(pk=run.pk).update(**values)
+    for name, value in values.items():
+        setattr(run, name, value)
+
+
+def cancelled(run):
+    return FingerprintCapture.objects.filter(pk=run.pk, cancel_requested=True).exists()
+
+
+def pin_key(pin):
+    return (pin.lstrip("0") or "0") if pin.isascii() and pin.isdecimal() else pin
+
+
+@sensitive_variables()
+def verified_user(run, adapter, allow_create, confirm_owner=False):
+    enrollment = run.enrollment
+    if enrollment.user_id != run.pin:
+        raise EnrollmentProblem("The assigned User ID changed. Reopen enrollment from the employee page.")
+    pin = run.pin
+    roster = adapter.roster()
+    matching = [user for user in roster if pin_key(user.pin) == pin_key(pin)]
+    if len(matching) > 1 or (matching and matching[0].pin != pin):
+        raise EnrollmentProblem("The terminal returned an ambiguous or normalized User ID. Resolve it at the device.")
+    if matching:
+        user = matching[0]
+        if sum(other.uid == user.uid for other in roster) != 1 or (enrollment.uid is not None and enrollment.uid != user.uid):
+            raise EnrollmentProblem("The terminal UID conflicts with the local assignment.")
+        trusted = enrollment.verified_pin == pin and enrollment.verified_uid == user.uid
+        if trusted and enrollment.verified_name != user.name:
+            raise EnrollmentProblem("The verified terminal user’s name changed. Review terminal ownership before continuing.")
+        planned = run.planned_uid == user.uid
+        if not trusted:
+            if user.name != str(enrollment.employee).strip():
+                raise EnrollmentProblem("This User ID belongs to a different terminal name. Resolve ownership before retrying.")
+            if not planned and not (confirm_owner and enrollment.uid == user.uid):
+                raise EnrollmentProblem(OWNER_CONFIRMATION)
+    else:
+        if not allow_create or enrollment.verified_pin == pin:
+            raise EnrollmentProblem("The previously verified user is missing from the terminal. Review the assignment.")
+        if enrollment.uid is not None:
+            raise EnrollmentProblem("The assigned UID could not be verified on the terminal. Review the assignment.")
+        name = str(enrollment.employee).strip()
+        if not adapter.can_create(pin, name):
+            raise EnrollmentProblem("This terminal cannot store the User ID or name exactly as entered.")
+        used = {user.uid for user in roster}
+        uid = run.planned_uid or max(used, default=0) + 1
+        if uid in used or not 0 < uid <= 65535 or DeviceEnrollment.objects.filter(
+            device_id=enrollment.device_id, uid=uid,
+        ).exclude(pk=enrollment.pk).exists():
+            raise EnrollmentProblem("An unambiguous free terminal UID could not be reserved.")
+        update(run, planned_uid=uid)
+        if cancelled(run):
+            raise CaptureCancelled
+        adapter.register(uid, pin, name)
+        roster = adapter.roster()
+        exact = [item for item in roster if pin_key(item.pin) == pin_key(pin)]
+        if len(exact) != 1 or exact[0].pin != pin or exact[0].uid != uid or exact[0].name != name:
+            raise EnrollmentProblem("The terminal did not confirm the exact new User ID. Review its roster before retrying.")
+        if sum(other.uid == uid for other in roster) != 1:
+            raise EnrollmentProblem("The terminal returned a duplicate internal UID. Review its roster.")
+        user = exact[0]
+
+    with transaction.atomic():
+        rows = DeviceEnrollment.objects.filter(pk=enrollment.pk, user_id=pin, uid=enrollment.uid).update(
+            uid=user.uid, verified_uid=user.uid, verified_pin=pin, verified_name=user.name,
+        )
+        if rows != 1:
+            raise EnrollmentProblem("The local assignment changed. Reopen enrollment from the employee page.")
+        update(run, registered=True)
+    return user.uid
+
+
+@sensitive_variables()
+def store_template(run, plaintext, cipher):
+    nonce = os.urandom(12)
+    context = template_context(run.enrollment_id, run.enrollment.device_id, run.slot)
+    ciphertext = nonce + cipher.encrypt(nonce, plaintext, context)
+    with transaction.atomic():
+        enrollment = DeviceEnrollment.objects.get(pk=run.enrollment_id)
+        if enrollment.user_id != run.pin or enrollment.uid != run.enrollment.verified_uid or cancelled(run):
+            raise CaptureCancelled
+        FingerprintTemplate.objects.update_or_create(
+            enrollment=enrollment, slot=run.slot,
+            defaults={"finger": run.finger, "ciphertext": ciphertext, "captured_at": timezone.now()},
+        )
+        update(run, state=State.SAVED, message="")
+
+
+@sensitive_variables()
+def verify_and_store(run, device, uid, cipher, digest_key, manual=False):
+    update(run, state=State.READING, message="")
+    if cancelled(run):
+        raise CaptureCancelled
+    raw = device.template(uid, run.slot)
+    if not raw:
+        update(run, state=State.MANUAL if manual else State.ERROR,
+               message="The selected finger slot has no readable template yet. Retry Read and save fingerprint.")
+        return
+    digest = hmac.digest(digest_key, raw, "sha256").hex()
+    if run.previous_digest and hmac.compare_digest(run.previous_digest, digest):
+        update(run, state=State.MANUAL if manual else State.ERROR,
+               message="The same template is still in this slot. Capture the replacement first.")
+        return
+    if run.verified_digest and not hmac.compare_digest(run.verified_digest, digest):
+        raise EnrollmentProblem("The fingerprint in this slot changed after verification. Start a new enrollment.")
+    if cancelled(run):
+        raise CaptureCancelled
+    update(run, verified=True, verified_digest=digest, state=State.PENDING)
+    run.enrollment.refresh_from_db(fields=["verified_uid"])
+    try:
+        store_template(run, raw, cipher)
+    except DatabaseError:
+        update(run, state=State.PENDING,
+               message="Local saving failed. Read and save the same slot again without asking for a rescan.")
+
+
+def capture_operation(run, action, finger="", replace=False, confirm_owner=False):
+    device = run.enrollment.device
+    try:
+        with exclusive_device(device.pk):
+            if terminal_attempts(device.pk).exclude(pk=run.pk).exists():
+                return DEVICE_BUSY
+            return _capture_operation(run, device, action, finger, replace, confirm_owner)
+    except DeviceBusy:
+        return DEVICE_BUSY
+
+
+def cancel_operation(run):
+    cancellable = FingerprintCapture.objects.filter(pk=run.pk).exclude(state__in=(State.SAVED, State.CANCELLED))
+    cancellable.update(cancel_requested=True)
+    try:
+        with exclusive_device(run.enrollment.device_id):
+            run.refresh_from_db()
+            if run.state in ACTIVE_STATES:
+                adapter = None
+                try:
+                    adapter = PyzkFingerprintAdapter(run.enrollment.device)
+                    if not adapter.restore_verification():
+                        update(run, message=RECOVERY_REQUIRED)
+                        return RECOVERY_REQUIRED
+                except Exception:
+                    update(run, message=RECOVERY_REQUIRED)
+                    return RECOVERY_REQUIRED
+                finally:
+                    if adapter is not None:
+                        adapter.close()
+            cancellable.update(state=State.CANCELLED, message="Enrollment cancelled.")
+    except DeviceBusy:
+        # The owning request finishes cancellation after restoring the terminal.
+        # A different dialog may cancel its own draft without touching the terminal.
+        cancellable.exclude(state__in=(*ACTIVE_STATES, State.PENDING)).update(
+            state=State.CANCELLED, message="Enrollment cancelled.",
+        )
+    return ""
+
+
+@sensitive_variables()
+def _capture_operation(run, device, action, finger, replace, confirm_owner):
+    run.refresh_from_db()
+    if run.state in (State.SAVED, State.CANCELLED):
+        return "This attempt has already finished. Open enrollment from the employee page to start another."
+    if action not in ("start", "manual", "read"):
+        return "Choose a supported enrollment action."
+    if action == "read" and not run.slot_approved:
+        return "Prepare the selected slot before reading from the terminal."
+    if action == "manual" and run.state == State.MANUAL:
+        return "Manual enrollment is already prepared. Follow the instructions or retry with Start."
+    if action != "read" and run.verified_digest:
+        return "Use Read and save fingerprint to retry this verified slot."
+    if run.cancel_requested:
+        return "Cancellation is pending. Use Cancel to finish recovering this attempt."
+    if action == "start" and not remote_capture_enabled(device.pk):
+        return f"Remote enrollment is disabled. Add Django Device.pk {device.pk} to ATTENDANCE_K50_REMOTE_CAPTURE_DEVICES."
+    adapter = None
+    needs_recovery = run.state in ACTIVE_STATES
+    manual_read = run.state == State.MANUAL
+    try:
+        cipher, digest_key = template_key()
+        if run.slot is None:
+            mapping = slot_mapping(device)
+            problem = mapping.problem_for(finger)
+            if problem:
+                raise EnrollmentProblem(f"{device.name} (Django Device.pk {device.pk}). {problem}")
+            slot = mapping.slots[finger]
+            update(run, finger=finger, slot=slot)
+        elif finger and finger != run.finger:
+            raise EnrollmentProblem("This enrollment is tied to another finger. Open a new enrollment to change it.")
+        if not FingerprintCapture.objects.filter(pk=run.pk, cancel_requested=False).update(
+            state=State.CONNECTING, message="",
+        ):
+            raise CaptureCancelled
+        run.state = State.CONNECTING
+        run.message = ""
+        adapter = PyzkFingerprintAdapter(device)
+        if needs_recovery:
+            if not adapter.restore_verification():
+                raise EnrollmentProblem(RECOVERY_REQUIRED)
+            needs_recovery = False
+        uid = verified_user(run, adapter, allow_create=action != "read", confirm_owner=confirm_owner)
+        if cancelled(run):
+            raise CaptureCancelled
+        if action == "read":
+            verify_and_store(run, adapter, uid, cipher, digest_key, manual=manual_read)
+            return ""
+        if not run.slot_approved:
+            existing = adapter.template(uid, run.slot)
+            occupied = existing or FingerprintTemplate.objects.filter(enrollment=run.enrollment, slot=run.slot).exists()
+            if occupied and not replace:
+                update(run, state=State.OCCUPIED, message="Confirm replacement to continue with this occupied slot.")
+                return ""
+            digest = hmac.digest(digest_key, existing, "sha256").hex() if existing else ""
+            update(run, slot_approved=True, previous_digest=digest)
+        else:
+            existing = adapter.template(uid, run.slot)
+            if existing and not hmac.compare_digest(
+                run.previous_digest, hmac.digest(digest_key, existing, "sha256").hex(),
+            ):
+                update(run, state=State.ERROR, message=TEMPLATE_PRESENT,
+                       verified_digest=hmac.digest(digest_key, existing, "sha256").hex())
+                return ""
+        if action == "manual":
+            update(run, state=State.MANUAL, message="Enroll the selected finger on this terminal, then read and save it here.")
+            return ""
+        if not adapter.capture(uid, run.pin, run.slot, lambda: cancelled(run),
+                               on_started=lambda: update(run, state=State.WAITING)):
+            raise EnrollmentProblem("The terminal did not report a successful scan. Check the reserved slot before retrying.")
+        if getattr(adapter, "requires_terminal_check", False):
+            raise EnrollmentProblem(RECOVERY_REQUIRED)
+        verify_and_store(run, adapter, uid, cipher, digest_key)
+    except CaptureCancelled:
+        update(run, state=State.CANCELLED, message="Enrollment cancelled. Check the slot before attempting another capture.")
+    except TimeoutError:
+        update(run, state=State.PENDING if run.verified else State.TIMEOUT,
+               message="Terminal operation timed out. Check the selected slot or use manual enrollment.")
+    except UnsupportedCapture as exc:
+        update(run, state=State.ERROR, message=str(exc))
+    except DeviceStateError as exc:
+        update(run, state=State.ERROR, message=str(exc) or "The terminal returned an inconsistent roster or template list.")
+    except EnrollmentProblem as exc:
+        update(run, state=State.ERROR, message=str(exc))
+    except DatabaseError:
+        update(run, state=State.PENDING if run.verified else State.ERROR,
+               message="The operation could not be completed. Check the same terminal and slot before retrying.")
+    except Exception:
+        if cancelled(run):
+            update(run, state=State.CANCELLED, message="Enrollment cancelled. Check the slot before retrying.")
+        else:
+            update(run, state=State.PENDING if run.verified else State.ERROR,
+                   message="The terminal operation failed. Check its connection or use manual enrollment.")
+    finally:
+        if adapter is not None:
+            adapter.close()
+        if run.state != State.SAVED and (needs_recovery or getattr(adapter, "requires_terminal_check", False)):
+            update(run, state=State.READING, message=RECOVERY_REQUIRED)
+        elif run.state != State.SAVED and cancelled(run):
+            update(run, state=State.CANCELLED, message="Enrollment cancelled.")
+    return ""

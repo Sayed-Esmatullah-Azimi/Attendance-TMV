@@ -1,0 +1,56 @@
+{% extends "management/base.html" %}
+{% block title %}Departments · AttendFlow{% endblock %}
+{% block content %}
+<div class="page-header">
+    <h2 class="page-title">Departments</h2>
+    <div class="management-actions">
+        {% if perms.attendance.import_cms %}<a class="btn btn-secondary" href="{% url 'table_csv_import' 'departments' %}">Import CSV</a>{% endif %}
+        {% if perms.attendance.add_department and not groups %}<a class="btn btn-success" href="{% url 'add_department' %}">Add Department</a>{% endif %}
+    </div>
+</div>
+<section class="panel-card management-panel">
+    {% if selected %}
+        <div class="management-actions" aria-label="Actions for {{ selected }}">
+            <strong>{{ selected }}</strong>
+            {% if perms.attendance.add_department %}
+                <a class="btn btn-secondary" href="{% url 'add_child_department' selected.pk %}">Add Subdepartment</a>
+            {% endif %}
+            {% if perms.attendance.view_employee and perms.attendance.add_employee %}
+                <a class="btn btn-success" href="{% url 'add_department_employee' selected.pk %}">Add Employee</a>
+            {% endif %}
+            {% if perms.attendance.change_department %}
+                <a class="btn" href="{% url 'edit_department' selected.pk %}">Edit Department</a>
+            {% endif %}
+        </div>
+    {% elif selected_branch %}
+        <div class="management-actions" aria-label="Actions for {{ selected_branch }}">
+            <strong>{{ selected_branch }}</strong>
+            {% if perms.attendance.add_department %}
+                <a class="btn btn-success" href="{% url 'add_branch_department' selected_branch.pk %}">Add Department</a>
+            {% endif %}
+        </div>
+    {% else %}
+        <p>Select a branch or department to see its available actions.</p>
+    {% endif %}
+    <nav class="department-tree" aria-label="Branches and departments">
+        {% for group in groups %}
+            <details{% if group.open %} open{% endif %}>
+                <summary>
+                    {% if group.branch %}
+                        <a href="?branch={{ group.branch.pk }}"{% if selected_branch == group.branch %} aria-current="true"{% endif %}>{{ group.branch }}</a>
+                    {% else %}
+                        No branch assigned
+                    {% endif %}
+                </summary>
+                {% if group.nodes %}
+                    <ul>{% for node in group.nodes %}{% include "management/department_node.html" %}{% endfor %}</ul>
+                {% else %}
+                    <p>No departments at this branch.</p>
+                {% endif %}
+            </details>
+        {% empty %}
+            <p>No branches or departments yet.</p>
+        {% endfor %}
+    </nav>
+</section>
+{% endblock %}

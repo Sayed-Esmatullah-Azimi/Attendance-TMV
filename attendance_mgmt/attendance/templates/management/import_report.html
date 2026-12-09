@@ -1,0 +1,51 @@
+{% if form.errors %}
+    <ul class="errorlist">
+        {% for field in form.visible_fields %}
+            {% for error in field.errors %}<li>{{ field.label }} — {{ error }}</li>{% endfor %}
+        {% endfor %}
+    </ul>
+{% endif %}
+{% if plan %}
+    {% if plan.applied %}<h3>Import applied</h3>
+    {% elif plan.issues %}<h3>Import blocked</h3>
+    {% else %}<h3>Import preview</h3>{% endif %}
+    <div class="table-wrap">
+        <table class="management-table">
+            <thead><tr><th scope="col">Table</th><th scope="col">New</th><th scope="col">Updated</th><th scope="col">Unchanged</th><th scope="col">Conflicting</th></tr></thead>
+            <tbody>
+                {% for table, counts in plan.summary.items %}
+                    <tr><th scope="row">{{ table|capfirst }}</th><td>{{ counts.new|default:0 }}</td><td>{{ counts.updated|default:0 }}</td><td>{{ counts.unchanged|default:0 }}</td><td>{{ counts.conflicting|default:0 }}</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% if plan.issues %}
+        <div class="table-wrap">
+            <table class="management-table">
+                <thead><tr><th scope="col">File</th><th scope="col">Row</th><th scope="col">Column</th><th scope="col">Issue</th></tr></thead>
+                <tbody>
+                    {% for issue in plan.issues %}
+                        <tr><td>{% if issue.table %}{{ issue.table }} CSV{% else %}Import{% endif %}</td><td>{{ issue.row|default_if_none:"—" }}</td><td>{{ issue.column|default:"—" }}</td><td>{{ issue.message }}</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    {% endif %}
+    {% if plan.assignment_warnings %}
+        <h4>Device assignments to review</h4>
+        <ul>
+            {% for warning in plan.assignment_warnings %}
+                <li>Employees CSV, row {{ warning.row }}, {{ warning.column }}. {{ warning.message }}</li>
+            {% endfor %}
+        </ul>
+    {% endif %}
+    {% if plan.applied and return_url %}
+        <div class="management-actions"><a class="btn btn-secondary" href="{{ return_url }}">Back to {{ table_label }}</a></div>
+    {% endif %}
+{% endif %}
+{% if preview_token %}
+    <input type="hidden" name="preview_token" value="{{ preview_token }}">
+    <div class="management-actions">
+        <button class="btn btn-success" type="submit" name="action" value="apply">Apply import</button>
+    </div>
+{% endif %}

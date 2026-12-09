@@ -1,0 +1,65 @@
+{% extends "management/base.html" %}
+{% block title %}{{ title }} · AttendFlow{% endblock %}
+{% block content %}
+<div class="page-header">
+    <h2 class="page-title">{{ title }}</h2>
+    <a href="{{ return_url }}" class="btn btn-secondary">Cancel</a>
+</div>
+<form method="post" class="panel-card management-panel"{% if employee_form %} id="employee-form" data-original-branch="{{ form.original_branch_id|default_if_none:'' }}" data-original-department="{{ form.original_department_id|default_if_none:'' }}"{% endif %}>
+    {% csrf_token %}
+    {{ form.non_field_errors }}
+    {% for hidden in form.hidden_fields %}{{ hidden }}{% endfor %}
+    {% if record %}
+        {% include "management/metadata.html" %}
+    {% endif %}
+    {% if employee_form %}
+        {% if department_path %}
+            <p><strong>Branch</strong> {{ form.department_context.branch|default_if_none:"Not assigned" }}<br>
+                <strong>Department</strong> {{ department_path }}</p>
+            <div hidden>{% include "management/fields.html" with fields=organization_fields %}</div>
+        {% elif organization_fields %}
+            <section class="management-section">
+                <h3>Branch and department</h3>
+                <div class="management-grid">{% include "management/fields.html" with fields=organization_fields %}</div>
+            </section>
+        {% endif %}
+    {% endif %}
+    <div class="management-grid">
+        {% include "management/fields.html" with fields=main_fields %}
+    </div>
+    {% if employee_form and form.can_view_assignments %}
+        {% include "management/employee_assignments_form.html" %}
+    {% endif %}
+    {% if can_capture %}
+        {% include "management/fingerprint_target.html" %}
+    {% endif %}
+    {% if employee_form %}
+        <p>Terminal settings are saved locally. The role and verification mode must be configured on the terminal.</p>
+        <details class="management-section" {% if form.errors %}open{% endif %}>
+            <summary>Additional details</summary>
+            {% for label, fields in sections %}
+                <h3>{{ label }}</h3>
+                <div class="management-grid">{% include "management/fields.html" %}</div>
+            {% endfor %}
+        </details>
+    {% else %}
+    {% for label, fields in sections %}
+        <details class="management-section"{% for field in fields %}{% if field.errors %} open{% endif %}{% endfor %}>
+            <summary>{{ label }}</summary>
+            <div class="management-grid">{% include "management/fields.html" %}</div>
+        </details>
+    {% endfor %}
+    {% endif %}
+    <div class="management-actions">
+        <button type="submit" class="btn btn-secondary">Save</button>
+        {% if can_capture %}
+            <button type="submit" name="action" value="save_enroll" class="btn btn-success" disabled>Save and enroll fingerprint</button>
+        {% endif %}
+    </div>
+</form>
+{% if employee_form %}
+    {% load static %}
+    <script src="{% static 'js/employee-assignments.js' %}"></script>
+    {% if can_capture %}<script src="{% static 'js/fingerprint-target.js' %}?v=2"></script>{% endif %}
+{% endif %}
+{% endblock %}

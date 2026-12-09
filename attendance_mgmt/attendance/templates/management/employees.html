@@ -1,0 +1,70 @@
+{% extends "management/base.html" %}
+{% block title %}Employees · AttendFlow{% endblock %}
+{% block content %}
+<div class="page-header">
+    <h2 class="page-title">Employees</h2>
+    <div class="management-actions">
+        {% if perms.attendance.import_cms %}<a class="btn btn-secondary" href="{% url 'table_csv_import' 'employees' %}">Import CSV</a>{% endif %}
+        {% if perms.attendance.add_employee %}<a class="btn btn-success" href="{% url 'add_employee' %}">Add Employee</a>{% endif %}
+    </div>
+</div>
+<form method="get" class="panel-card management-panel">
+    <div class="management-grid">
+        <div class="management-field"><label for="employee-search">Search</label><input type="search" id="employee-search" name="q" value="{{ q }}" placeholder="Name or position"></div>
+        <div class="management-field">
+            <label for="branch-filter">Branch</label>
+            <select name="branch" id="branch-filter">
+                <option value="">All branches</option>
+                {% for branch in branches %}<option value="{{ branch.pk }}" {% if filters.branch == branch.pk|stringformat:"s" %}selected{% endif %}>{{ branch }}</option>{% endfor %}
+            </select>
+        </div>
+        {% if can_view_assignments %}
+            <div class="management-field">
+                <label for="device-filter">Device</label>
+                <select name="device" id="device-filter">
+                    <option value="">All devices</option>
+                    {% for device in devices %}<option value="{{ device.pk }}" {% if filters.device == device.pk|stringformat:"s" %}selected{% endif %}>{{ device.assignment_label }}</option>{% endfor %}
+                </select>
+            </div>
+        {% endif %}
+        <div class="management-field">
+            <label for="department-filter">Department</label>
+            <select name="department" id="department-filter">
+                <option value="">All departments</option>
+                {% for department in departments %}<option value="{{ department.pk }}" {% if filters.department == department.pk|stringformat:"s" %}selected{% endif %}>{{ department }}</option>{% endfor %}
+            </select>
+        </div>
+    </div>
+    <div class="management-actions"><button type="submit" class="btn">Filter</button><a href="{% url 'employees' %}">Clear filters</a></div>
+</form>
+<div class="section-card table-wrap">
+<table class="management-table">
+    <thead><tr><th scope="col">Employee ID</th><th scope="col">Name</th><th scope="col">Branch</th><th scope="col">Department</th>{% if can_view_assignments %}<th scope="col">Assigned devices</th>{% endif %}<th scope="col">Position</th><th scope="col">Employment status</th></tr></thead>
+    <tbody>
+        {% for employee in page %}
+        <tr>
+            <td>{{ employee.pk }}</td>
+            <td><a href="{% url 'employee_details' employee.pk %}">{{ employee }}</a></td>
+            <td>{{ employee.branch|default_if_none:"Not assigned" }}</td><td>{{ employee.department|default_if_none:"Not assigned" }}</td>
+            {% if can_view_assignments %}
+                <td>
+                    {% regroup employee.assigned_enrollments by device as assignments %}
+                    {% for assignment in assignments %}
+                        <div>{{ assignment.grouper.assignment_label }}{% if assignment.grouper.branch_id != employee.branch_id %} <small>Branch mismatch</small>{% endif %}</div>
+                    {% empty %}Not assigned{% endfor %}
+                </td>
+            {% endif %}
+            <td>{{ employee.position|default:"—" }}</td><td>{{ employee.employment_status|default:"—" }}</td>
+        </tr>
+        {% empty %}<tr><td colspan="{% if can_view_assignments %}7{% else %}6{% endif %}">No employees match your filters.</td></tr>{% endfor %}
+    </tbody>
+</table>
+</div>
+{% if page.has_other_pages %}
+    <nav class="management-actions" aria-label="Employee pages">
+        {% if page.has_previous %}<a class="btn" href="?{{ query_string }}&amp;page={{ page.previous_page_number }}">Previous</a>{% endif %}
+        <span>Page {{ page.number }} of {{ page.paginator.num_pages }}</span>
+        {% if page.has_next %}<a class="btn" href="?{{ query_string }}&amp;page={{ page.next_page_number }}">Next</a>{% endif %}
+    </nav>
+{% endif %}
+{% endblock %}

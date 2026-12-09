@@ -1,0 +1,24 @@
+{% extends "management/base.html" %}
+{% block title %}Branches · AttendFlow{% endblock %}
+{% block content %}
+<div class="page-header">
+    <h2 class="page-title">Branches</h2>
+    <div class="management-actions">
+        {% if perms.attendance.import_cms %}<a class="btn btn-secondary" href="{% url 'table_csv_import' 'branches' %}">Import CSV</a>{% endif %}
+        {% if perms.attendance.add_branch %}<a class="btn btn-success" href="{% url 'add_branch' %}">Add Branch</a>{% endif %}
+    </div>
+</div>
+<div class="section-card table-wrap">
+<table class="management-table">
+    <thead><tr><th scope="col">Name</th><th scope="col">Code</th><th scope="col">Type</th><th scope="col">Status</th>{% if perms.attendance.change_branch %}<th scope="col">Actions</th>{% endif %}</tr></thead>
+    <tbody>
+        {% for branch in branches %}
+        <tr>
+            <td>{{ branch }}</td><td>{{ branch.code|default:"—" }}</td><td>{{ branch.get_type_display }}</td><td>{{ branch.status|default:"—" }}</td>
+            {% if perms.attendance.change_branch %}<td><a class="btn btn-sm" href="{% url 'edit_branch' branch.pk %}">Edit</a></td>{% endif %}
+        </tr>
+        {% empty %}<tr><td colspan="5">No branches yet.</td></tr>{% endfor %}
+    </tbody>
+</table>
+</div>
+{% endblock %}

@@ -72,14 +72,20 @@ def _fetch_attendance_logs(device, start_date, end_date, active_conn=None):
 
 def _connect_to_device(device):
     zk = ZK(device.ip, port=4370, password=device.password, timeout=15)
-    return zk.connect()
+    try:
+        return zk.connect()
+    except Exception:
+        sock = getattr(zk, "_ZK__sock", None)
+        if sock is not None:
+            sock.close()
+        raise
 
 
 def index(request):
     if not request.user.is_authenticated:
         return redirect(f"{'/admin'}?next={request.path}")
 
-    devices_list = Device.objects.all()
+    devices_list = Device.objects.select_related("branch").all()
     api_user = APIUser.objects.first()
     localIP = LocalIP.objects.first()
     context = {

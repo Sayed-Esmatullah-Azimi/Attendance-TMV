@@ -1,11 +1,90 @@
-from django.contrib import admin
-from .models import APIUser, AutoFetchDeviceLog, AutoFetchDeviceStatus, AutoFetchLog, AutoFetchSchedule, Device, LocalIP
+from urllib.parse import urlencode
+from uuid import UUID
+
+from django import forms
+from django.contrib import admin, messages
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import path, reverse
+from django.utils.decorators import method_decorator
+from django.views.decorators.http import require_http_methods
+
+from .fingerprint_slots import FINGERS, slot_mapping, validate_slots
+from .models import (
+    APIUser, AutoFetchDeviceLog, AutoFetchDeviceStatus, AutoFetchLog, AutoFetchSchedule,
+    Device, FingerprintCapture, LocalIP,
+)
 # Register your models here.
 
-admin.site.register(Device)
 admin.site.register(APIUser)
 admin.site.register(LocalIP)
 
+
+class FingerSlotForm(forms.Form):
+    def __init__(self, *args, selected_finger="", **kwargs):
+        super().__init__(*args, **kwargs)
+        for key, label in FINGERS.items():
+            self.fields[key] = forms.TypedChoiceField(
+                label=label, choices=[("", "Not configured"), *((slot, slot) for slot in range(10))],
+                coerce=int, empty_value=None, required=key == selected_finger,
+            )
+
+    def clean(self):
+        values = {finger: slot for finger, slot in super().clean().items() if slot is not None}
+        if not self.errors:
+            mapping = validate_slots(values, "local")
+            if mapping.error:
+                raise ValidationError(mapping.error)
+        return values
+
+
+@admin.register(Device)
+class DeviceAdmin(admin.ModelAdmin):
+    change_form_template = "admin/attendance/device/change_form.html"
+    fields = ("name", "ip", "password", "branch")
+    list_display = ("name", "ip", "branch")
+    list_filter = ("branch",)
+
+    def get_urls(self):
+        return [
+            path("<int:device_id>/finger-slots/", self.admin_site.admin_view(self.finger_slots),
+                 name="attendance_device_finger_slots"),
+        ] + super().get_urls()
+
+    @method_decorator(require_http_methods(["GET", "POST"]))
+    def finger_slots(self, request, device_id):
+        device = get_object_or_404(Device, pk=device_id)
+        if not self.has_change_permission(request, device):
+            raise PermissionDenied
+        mapping = slot_mapping(device)
+        return_url = reverse("admin:attendance_device_change", args=[device.pk])
+        selected_finger = ""
+        try:
+            capture_id = UUID(request.GET.get("capture", ""))
+        except ValueError:
+            capture_id = None
+        if capture_id and FingerprintCapture.objects.filter(
+            pk=capture_id, enrollment__device=device, operator=request.user,
+        ).exists():
+            return_url = reverse("fingerprint_capture", args=[capture_id])
+            finger = request.GET.get("finger")
+            if finger in FINGERS:
+                selected_finger = finger
+                return_url += "?" + urlencode({"finger": finger})
+        form = FingerSlotForm(request.POST if request.method == "POST" else None, initial=mapping.slots,
+                              selected_finger=selected_finger)
+        if request.method == "POST" and form.is_valid():
+            device.finger_slot_map = form.cleaned_data
+            device.save(update_fields=["finger_slot_map"])
+            self.log_change(request, device, "Saved finger-slot configuration.")
+            self.message_user(request, "Finger-slot configuration saved.", messages.SUCCESS)
+            return redirect(return_url)
+        return render(request, "admin/attendance/device/finger_slots.html", {
+            **self.admin_site.each_context(request), "opts": self.model._meta,
+            "title": "Finger-slot configuration", "device": device, "form": form,
+            "mapping": mapping, "diagnostic": mapping.diagnostic(device), "return_url": return_url,
+            "selected_finger_label": FINGERS.get(selected_finger, ""),
+        })
 
 @admin.register(AutoFetchSchedule)
 class AutoFetchScheduleAdmin(admin.ModelAdmin):

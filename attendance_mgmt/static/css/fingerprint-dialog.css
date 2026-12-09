@@ -1,0 +1,184 @@
+.fingerprint-dialog {
+    --capture-blue: #1755b5;
+    --capture-navy: #132f69;
+    --capture-light: #e5efff;
+    --capture-gold: #ffee47;
+    position: fixed;
+    inset: 0;
+    margin: auto;
+    padding: 0;
+    width: min(37rem, calc(100% - 1.5rem));
+    max-width: none;
+    max-height: calc(100dvh - 1.5rem);
+    overflow: auto;
+    border: 1px solid #a6b4ce;
+    border-radius: 14px;
+    color: var(--capture-light);
+    background: var(--capture-blue);
+    box-shadow: 0 24px 72px #0a183d6b;
+    accent-color: #3659ae;
+}
+
+.fingerprint-dialog::backdrop { background: #0d19389e; }
+.fingerprint-dialog [hidden] { display: none !important; }
+
+.fingerprint-titlebar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 1rem;
+    padding: .6rem .85rem .6rem 1rem;
+    background: #f2f6ff;
+    color: #172c58;
+    border-bottom: 1px solid #dae4f4;
+}
+
+.fingerprint-titlebar h2 { margin: 0; font-size: 1rem; font-weight: 650; }
+
+.fingerprint-body {
+    position: relative;
+    isolation: isolate;
+    padding: .8rem clamp(.65rem, 3vw, 1.25rem) .9rem;
+    background: linear-gradient(148deg, #204da4, var(--capture-blue) 68%, #1466b1);
+}
+
+.fingerprint-body::before {
+    position: absolute;
+    z-index: -1;
+    content: "";
+    inset: 0 0 auto auto;
+    width: 54%;
+    height: 52%;
+    border-bottom-left-radius: 95% 91%;
+    background: radial-gradient(at top right, #253772, var(--capture-navy) 75%);
+}
+
+.fingerprint-target-label {
+    margin: 0;
+    padding: .2rem 0 .35rem;
+    overflow-wrap: anywhere;
+    font-size: .77rem;
+    color: #f0f5ff;
+}
+
+.fingerprint-scan {
+    display: grid;
+    grid-template-columns: minmax(0, 56fr) minmax(0, 44fr);
+    align-items: start;
+    gap: 0;
+    min-height: 13.25rem;
+}
+
+.fingerprint-oval {
+    display: grid;
+    place-items: center;
+    width: clamp(7.7rem, 29vw, 12rem);
+    aspect-ratio: .78;
+    margin: .75rem auto 0;
+    border: clamp(.65rem, 1.8vw, 1rem) solid #7291df;
+    border-top-color: #97c8fa;
+    border-left-color: #33579c;
+    border-radius: 50%;
+    background: radial-gradient(ellipse at 40% 65%, #286acd, #1c469a 75%);
+    box-shadow: 0 0 0 4px #112f7f66, inset 0 0 20px #101e72a6;
+}
+
+.fingerprint-oval svg { width: 59%; height: auto; fill: none; stroke: #afdcff; stroke-width: 3; opacity: .55; }
+.fingerprint-dialog[data-state="saved"] .fingerprint-oval { border-color: #87ecd2; }
+
+.fingerprint-feedback {
+    display: grid;
+    gap: .45rem;
+    padding: .65rem 0 0 .7rem;
+    color: var(--capture-gold);
+    text-align: right;
+    font-size: clamp(.73rem, 2vw, .9rem);
+}
+
+.fingerprint-feedback strong { font-size: clamp(.82rem, 2.5vw, 1.1rem); }
+.fingerprint-feedback p { min-height: 2em; margin: 0; color: #f3f5ff; }
+
+.fingerprint-progress {
+    height: .56rem;
+    overflow: hidden;
+    border-radius: 8px;
+    background: #5b80bf85;
+}
+
+.fingerprint-progress span { display: block; width: 0; height: 100%; background: #79cffb; }
+.fingerprint-dialog[data-state="saved"] .fingerprint-progress span { width: 100%; background: #87ecd2; }
+.fingerprint-dialog[data-state="waiting"] .fingerprint-progress span {
+    width: 36%;
+    animation: fingerprint-pass 1.65s ease-in-out infinite alternate;
+}
+
+@keyframes fingerprint-pass { from { transform: translateX(0); } to { transform: translateX(178%); } }
+@media (prefers-reduced-motion: reduce) { .fingerprint-dialog[data-state="waiting"] .fingerprint-progress span { animation: none; } }
+
+.fingerprint-capture-actions { display: grid; gap: .35rem; min-width: 0; justify-items: end; }
+.fingerprint-capture-actions button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.fingerprint-dialog[data-state="waiting"] .fingerprint-capture-actions { display: none; }
+.fingerprint-controls { display: grid; grid-template-columns: minmax(0, 1fr) 8.25rem; gap: .75rem; align-items: center; }
+.fingerprint-hands { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .4rem; width: min(100%, 22rem); margin-inline: auto; }
+.fingerprint-hand { display: block; width: 100%; height: auto; }
+.fingerprint-hand text { fill: #bcd4ff; font-size: 21px; }
+.fingerprint-palm, .fingerprint-finger path { fill: #183d7f47; stroke: #c1dcff; stroke-width: 2.5; }
+.fingerprint-finger { cursor: pointer; }
+.fingerprint-finger:hover path, .fingerprint-finger:focus path { stroke: #fff; stroke-width: 4; }
+.fingerprint-finger:focus { outline: none; }
+.fingerprint-finger[aria-checked="true"] path { fill: var(--capture-gold); stroke: #fff4a6; }
+.fingerprint-finger[aria-disabled="true"] { cursor: default; }
+
+.fingerprint-command { display: grid; gap: .45rem; font-size: .77rem; }
+.fingerprint-command small { color: #d1e0ff; }
+.fingerprint-dialog label { color: #edf4ff; }
+.fingerprint-dialog input[type="checkbox"] {
+    display: inline-block;
+    vertical-align: -.12em;
+    width: .85rem;
+    height: .85rem;
+    min-height: 0;
+    padding: 0;
+    margin: 0 .15rem 0 0;
+}
+
+.fingerprint-dialog button {
+    border: 1px solid #adbfde;
+    border-radius: 6px;
+    background: #eaf2ff;
+    color: #182e58;
+    padding: .37rem .58rem;
+    font: inherit;
+    font-weight: 650;
+    cursor: pointer;
+}
+
+.fingerprint-dialog button:disabled { opacity: .58; cursor: default; }
+.fingerprint-titlebar button { border-color: transparent; background: transparent; padding: 0; width: 1.65rem; height: 1.65rem; min-height: 0; font-size: 1.25rem; line-height: 1; }
+.fingerprint-ok:not(:disabled) { background: #d8fbef; }
+.fingerprint-review { display: grid; gap: .3rem; font-size: .74rem; }
+.fingerprint-review a { color: #fff; text-decoration: underline; }
+.fingerprint-review summary { cursor: pointer; }
+.fingerprint-outcomes {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: .4rem;
+    margin: .6rem 0 0;
+    padding: .5rem 0 0;
+    border-top: 1px solid #8eb6e479;
+    list-style: none;
+    font-size: .71rem;
+}
+.fingerprint-outcomes strong { display: block; color: #fff; }
+
+@media (max-width: 560px) {
+    .fingerprint-scan { min-height: 0; margin-bottom: .5rem; }
+    .fingerprint-controls { grid-template-columns: minmax(0, 1fr) 7rem; gap: .35rem; }
+}
+
+@media (max-width: 380px) {
+    .fingerprint-controls { grid-template-columns: 1fr; }
+    .fingerprint-command { grid-template-columns: 1fr 1fr; gap: .3rem; }
+    .fingerprint-command :is(label, small) { grid-column: 1 / -1; }
+    .fingerprint-outcomes { font-size: .64rem; }
+}

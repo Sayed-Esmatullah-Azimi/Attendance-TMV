@@ -32,6 +32,7 @@
                         </span>
                         <span>Devices</span>
                     </a>
+                    {% include "management/navigation.html" %}
                     <a href="/admin/" class="{% if request.path|slice:':7' == '/admin/' %}is-active{% endif %}" {% if request.path|slice:':7' == '/admin/' %}aria-current="page"{% endif %}>
                         <span class="nav-icon" aria-hidden="true">
                             <svg viewBox="0 0 24 24"><path d="M12 3.25 20.25 7v5.5c0 4.75-3.1 7.45-8.25 8.25-5.15-.8-8.25-3.5-8.25-8.25V7L12 3.25Zm0 1.65L5.25 7.96v4.54c0 3.78 2.28 5.97 6.75 6.73 4.47-.76 6.75-2.95 6.75-6.73V7.96L12 4.9Zm3.53 5.38a.75.75 0 0 1 0 1.06l-4.25 4.25a.75.75 0 0 1-1.06 0l-1.75-1.75a.75.75 0 1 1 1.06-1.06l1.22 1.22 3.72-3.72a.75.75 0 0 1 1.06 0Z"/></svg>
@@ -70,6 +71,7 @@
                         <summary>Menu</summary>
                         <nav aria-label="Mobile navigation">
                             <a href="/">Devices</a>
+                            {% include "management/navigation.html" %}
                             <a href="/admin/">Admin Dashboard</a>
                             <a href="/polls/">Auto Fetch Logs</a>
                             <div class="theme-switcher mobile-theme-switcher" aria-label="Theme preference">
@@ -147,7 +149,7 @@
                 toast.fire({ icon, title });
             };
 
-            document.querySelectorAll('input[type="date"]').forEach((input) => {
+            document.querySelectorAll('input[type="date"]:not([data-hr-date])').forEach((input) => {
                 if (!input.max || input.max > today) {
                     input.max = today;
                 }

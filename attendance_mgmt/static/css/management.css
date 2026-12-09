@@ -1,0 +1,141 @@
+.management-panel {
+    display: grid;
+    gap: 1rem;
+    margin-block: 1rem;
+    padding: clamp(1rem, 2vw, 1.5rem);
+}
+
+.management-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+    gap: 1rem;
+}
+
+.management-field {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: .35rem;
+    min-width: 0;
+}
+
+.management-field label,
+.management-section summary,
+.management-panel dt {
+    font-weight: 650;
+}
+
+.management-field :is(input, select, textarea):not([type="checkbox"]) {
+    width: 100%;
+    border: 1px solid var(--border, #8995a6);
+    border-radius: .45rem;
+    background: var(--surface, Canvas);
+    color: inherit;
+    padding: .55rem;
+}
+
+.management-field textarea {
+    min-height: 7rem;
+    resize: vertical;
+}
+
+.management-section {
+    border-top: 1px solid var(--border, #8995a6);
+    padding-block: .65rem;
+}
+
+.management-section summary {
+    cursor: pointer;
+}
+
+.management-section[open] summary {
+    margin-bottom: .75rem;
+}
+
+.management-actions,
+.management-metadata {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: .75rem 1.2rem;
+}
+
+.management-metadata dd {
+    margin-inline-start: 0;
+}
+
+.management-value {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    margin-inline-start: 0;
+}
+
+.management-table {
+    width: 100%;
+    border-collapse: collapse;
+}
+
+.management-table :is(th, td) {
+    text-align: start;
+    padding: .7rem .8rem;
+    border-bottom: 1px solid var(--border, #8995a6);
+}
+
+.department-list {
+    display: grid;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.department-list li {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: .55rem;
+    padding-block: .55rem;
+    padding-inline-start: min(var(--department-indent), 24vw);
+    border-bottom: 1px solid var(--border, #8995a6);
+}
+
+.department-list small {
+    display: block;
+    color: var(--muted, inherit);
+}
+
+.management-panel .errorlist {
+    color: var(--danger, #ad2737);
+}
+
+#cms-import-report:not(:empty) {
+    display: grid;
+    gap: .75rem;
+}
+
+.department-tree details,
+.department-tree ul {
+    padding-inline-start: 1rem;
+}
+
+.department-tree ul {
+    margin-block: .3rem;
+    list-style: none;
+    border-inline-start: 1px solid var(--border, #8995a6);
+}
+
+.department-tree summary {
+    cursor: pointer;
+}
+
+.department-tree a {
+    display: inline-block;
+    padding: .25rem .45rem;
+    border-radius: .3rem;
+}
+
+.department-tree a[aria-current="true"] {
+    background: var(--surface-soft, Canvas);
+    outline: 2px solid currentColor;
+    font-weight: 700;
+}
