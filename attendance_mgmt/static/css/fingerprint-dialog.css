@@ -61,6 +61,12 @@
     color: #f0f5ff;
 }
 
+.fingerprint-selection {
+    margin: 0 0 .45rem;
+    font-size: .85rem;
+    font-weight: 650;
+}
+
 .fingerprint-scan {
     display: grid;
     grid-template-columns: minmax(0, 56fr) minmax(0, 44fr);

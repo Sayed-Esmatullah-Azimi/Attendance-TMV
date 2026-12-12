@@ -1,0 +1,17 @@
+{% if not readonly %}{{ form.non_field_errors }}{% endif %}
+<div class="slot-hands">
+    {% for hand, fields in form.hands %}
+        <fieldset class="slot-hand">
+            <legend>{{ hand }} Hand</legend>
+            {% for field in fields %}
+                <div class="slot-field">
+                    {% if readonly %}
+                        <span>{{ field.label }}</span><span class="slot-value">{{ field.value|default_if_none:"Not configured" }}</span>
+                    {% else %}
+                        {{ field.label_tag }}{{ field }}{{ field.errors }}
+                    {% endif %}
+                </div>
+            {% endfor %}
+        </fieldset>
+    {% endfor %}
+</div>

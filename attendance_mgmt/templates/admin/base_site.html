@@ -1,21 +1,46 @@
 {% extends "admin/base_site.html" %}
-{% load static %}
+{% load static admin_navigation %}
 
-{% block title %}Attendance Management Admin{% endblock %}
+{% block title %}{{ title }} | AttendFlow Administration{% endblock %}
 
 {% block branding %}
 <h1 id="site-name">
     <a href="{% url 'admin:index' %}">
         <span class="admin-brand-mark" aria-hidden="true">A</span>
         <span>
-            <strong>Attendance Admin</strong>
-            <small>Management Dashboard</small>
+            <strong>AttendFlow</strong>
+            <small>Administration</small>
         </span>
     </a>
 </h1>
+{% if has_permission and is_nav_sidebar_enabled %}
+    <button class="navigation-trigger" type="button" data-nav-open="admin-navigation"
+            aria-controls="admin-navigation" aria-haspopup="dialog" aria-expanded="false">Menu</button>
+{% endif %}
+{% endblock %}
+
+{% block userlinks %}
+    {% if site_url %}<a href="{{ site_url }}">Back to workspace</a>{% endif %}
+    {% if user.has_usable_password %}<a href="{% url 'admin:password_change' %}">Change password</a>{% endif %}
+    <form id="logout-form" method="post" action="{% url 'admin:logout' %}">
+        {% csrf_token %}
+        <button type="submit">Log out</button>
+    </form>
+    {% include "admin/color_theme_toggle.html" %}
+{% endblock %}
+
+{% block content_title %}
+    {% admin_task_navigation as admin_navigation %}
+    {% if admin_navigation.current_list %}<h1>{{ admin_navigation.current_list }}</h1>{% else %}{{ block.super }}{% endif %}
 {% endblock %}
 
 {% block extrastyle %}
 {{ block.super }}
 <link rel="stylesheet" href="{% static 'css/admin.css' %}">
+<link rel="stylesheet" href="{% static 'css/task-navigation.css' %}">
+<link rel="stylesheet" href="{% static 'css/admin-layout.css' %}">
+{% endblock %}
+{% block extrahead %}
+    {{ block.super }}
+    <script src="{% static 'js/navigation-drawer.js' %}" defer></script>
 {% endblock %}

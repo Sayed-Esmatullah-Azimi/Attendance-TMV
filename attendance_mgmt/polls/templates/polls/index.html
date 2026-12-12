@@ -2,13 +2,11 @@
 {% block content %}
 <div class="page-header">
     <div>
-        <p class="eyebrow">Scheduled operations</p>
-        <h2 class="page-title">Auto Fetch Logs</h2>
-        <p class="page-subtitle">Latest auto-fetch status for every device. Times display in Asia/Kabul.</p>
+        <h2 class="page-title">Attendance logs</h2>
+        <p class="page-subtitle">Scheduled fetches and device retries. All times are shown in Kabul time.</p>
     </div>
     <div class="action-group">
-        <a class="btn btn-secondary" href="/polls/">Refresh</a>
-        <a class="btn btn-secondary" href="/admin/">Dashboard</a>
+        <a class="btn btn-secondary" href="{{ request.get_full_path }}">Refresh</a>
     </div>
 </div>
 
@@ -50,8 +48,7 @@
 <section class="section-card device-log-section">
     <div class="section-header">
         <div>
-            <h3>Device-Level Logs</h3>
-            <p>Auto Fetch timing and interval are managed through Windows Task Scheduler. Each execution automatically fetches attendance for yesterday and today in Kabul time.</p>
+            <h3>Device results</h3>
         </div>
     </div>
 

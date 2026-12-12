@@ -1,0 +1,16 @@
+{% load admin_navigation %}
+{% if has_permission %}
+    {% admin_task_navigation as admin_navigation %}
+    <nav class="admin-task-sidebar task-nav" aria-label="Administration navigation">
+        {% include "admin/task_links.html" %}
+    </nav>
+    <dialog class="navigation-drawer" data-nav-drawer id="admin-navigation" aria-labelledby="admin-navigation-title">
+        <div class="drawer-header">
+            <strong id="admin-navigation-title">Administration</strong>
+            <form method="dialog"><button type="submit">Close</button></form>
+        </div>
+        <nav class="task-nav" aria-label="Administration navigation">
+            {% include "admin/task_links.html" %}
+        </nav>
+    </dialog>
+{% endif %}

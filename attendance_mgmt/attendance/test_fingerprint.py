@@ -1,9 +1,6 @@
 import base64
 import io
-import json
 import os
-from pathlib import Path
-from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
 from django.contrib.auth import get_user_model
@@ -16,7 +13,10 @@ from django.urls import reverse
 
 from . import fingerprint_config as config, fingerprint_service as service
 from .fingerprint_device import CaptureCancelled, PyzkFingerprintAdapter, RosterUser, UnsupportedCapture, exclusive_device
-from .models import Branch, Department, Device, DeviceEnrollment, Employee, FingerprintCapture, FingerprintTemplate
+from .models import (
+    Branch, Department, Device, DeviceEnrollment, Employee, FingerprintCapture, FingerprintTemplate,
+    GlobalFingerSlotConfiguration,
+)
 
 
 RAW_TEST_TEMPLATE = b"synthetic template bytes used only by the fake adapter"
@@ -80,10 +80,10 @@ class FingerprintWorkflowTests(TestCase):
         self.mapping = {name: slot for slot, name in enumerate(service.FINGERS)}
         self.finger = "right_index"
         self.slot = self.mapping[self.finger]
+        GlobalFingerSlotConfiguration.objects.create(slots=self.mapping)
+        Device.objects.filter(pk=self.b.pk).update(use_global_finger_slots=False, finger_slot_map=self.mapping)
         env = {
             "ATTENDANCE_FINGERPRINT_KEY": base64.urlsafe_b64encode(b"k" * 32).decode(),
-            "ATTENDANCE_K50_FINGER_SLOTS": json.dumps({self.b.pk: self.mapping}),
-            "ATTENDANCE_K50_REMOTE_CAPTURE_DEVICES": str(self.b.pk),
         }
         self.enterContext(patch.dict(os.environ, env))
         self.enterContext(patch.object(service, "PyzkFingerprintAdapter", side_effect=self.connect))
@@ -251,41 +251,82 @@ class FingerprintWorkflowTests(TestCase):
     def test_missing_device_slot_map_blocks_device_io_then_explicit_manual_works(self):
         run = self.save_and_enroll()
         terminal = self.terminals[self.b.pk]
-        with patch.dict(os.environ, {"ATTENDANCE_K50_FINGER_SLOTS": "{}"}):
-            self.assertEqual(self.action(run, "start")["state"], "error")
+        Device.objects.filter(pk=self.b.pk).update(finger_slot_map={})
+        self.assertEqual(self.action(run, "start")["state"], "error")
         self.assertEqual(terminal.calls, [])
-        with patch.dict(os.environ, {"ATTENDANCE_K50_REMOTE_CAPTURE_DEVICES": ""}):
-            self.assertIn("Remote enrollment is disabled", self.action(run, "start")["message"])
-            self.assertEqual(terminal.calls, [])
-            self.assertEqual(self.action(run, "manual")["state"], "manual")
+        Device.objects.filter(pk=self.b.pk).update(remote_enrollment_enabled=False, finger_slot_map=self.mapping)
+        result = self.action(run, "start")
+        self.assertIn("Remote enrollment is disabled", result["message"])
+        self.assertFalse(result["remote_enrollment_enabled"])
+        self.assertEqual(terminal.calls, [])
+        page = self.client.get(reverse("fingerprint_capture", args=[run.pk]))
+        self.assertContains(page, 'data-remote-enrollment-enabled="false"')
+        self.assertContains(page, service.REMOTE_ENROLLMENT_DISABLED)
+        self.assertContains(page, "Use terminal sensor manually")
+        report = io.StringIO()
+        call_command("check_fingerprint_slots", device_id=self.b.pk, stdout=report)
+        self.assertIn("Remote fingerprint enrollment: Disabled", report.getvalue())
+        self.assertEqual(self.action(run, "manual")["state"], "manual")
         self.assertFalse(any(isinstance(call, tuple) and call[0] == "capture" for call in terminal.calls))
         terminal.templates[1, self.slot] = RAW_TEST_TEMPLATE
         self.assertTrue(self.action(run, "read")["saved"])
 
-    def test_start_reports_external_mapping_problems_without_contacting_terminal(self):
+    def test_admin_can_toggle_remote_enrollment_independently_after_dialog_opens(self):
+        add_url = reverse("admin:attendance_device_add")
+        add_page = self.client.get(add_url)
+        self.assertContains(add_page, "Enable Remote Fingerprint Enrollment")
+        checkbox = add_page.context["adminform"].form["remote_enrollment_enabled"]
+        self.assertTrue(checkbox.value())
+        self.assertIn("checked", str(checkbox))
+        self.assertTrue(self.b.remote_enrollment_enabled)
+
+        run_b = self.save_and_enroll()
+        link_a = DeviceEnrollment.objects.create(
+            employee=run_b.enrollment.employee, device=self.a, user_id=run_b.pin,
+        )
+        run_a = FingerprintCapture.objects.create(operator=self.operator, enrollment=link_a, pin=run_b.pin)
+        capture_url = reverse("fingerprint_capture", args=[run_b.pk])
+        self.assertContains(self.client.get(capture_url), 'data-remote-enrollment-enabled="true"')
+
+        change_url = reverse("admin:attendance_device_change", args=[self.b.pk])
+        values = {"name": self.b.name, "ip": self.b.ip, "password": self.b.password, "branch": self.branch.pk}
+        self.reader.is_staff = True
+        self.reader.save(update_fields=["is_staff"])
+        self.client.force_login(self.reader)
+        self.assertEqual(self.client.post(change_url, values).status_code, 403)
+        self.assertTrue(Device.objects.get(pk=self.b.pk).remote_enrollment_enabled)
+        self.client.force_login(self.operator)
+        self.assertEqual(self.client.post(change_url, values).status_code, 302)
+        self.assertFalse(Device.objects.get(pk=self.b.pk).remote_enrollment_enabled)
+        self.assertFalse(self.action(run_b, "start")["remote_enrollment_enabled"])
+        self.assertEqual(self.terminals[self.b.pk].calls, [])
+        inherited = self.action(run_a, "start")
+        self.assertTrue(inherited["saved"])
+        self.assertEqual(inherited["mapping_mode"], "Global")
+
+        self.assertEqual(self.client.post(change_url, {**values, "remote_enrollment_enabled": "on"}).status_code, 302)
+        self.assertTrue(self.client.get(capture_url, {"status": 1}).json()["remote_enrollment_enabled"])
+        custom = self.action(run_b, "start")
+        self.assertTrue(custom["saved"])
+        self.assertEqual(custom["mapping_mode"], "Custom")
+        self.assertEqual(set(FingerprintTemplate.objects.values_list("enrollment__device_id", flat=True)),
+                         {self.a.pk, self.b.pk})
+
+    def test_start_reports_database_mapping_problems_without_contacting_terminal(self):
         run = self.save_and_enroll()
         invalid_number = dict(self.mapping, left_thumb=True)
         duplicate = dict(self.mapping, left_thumb=self.mapping["right_index"])
         missing_finger = {key: slot for key, slot in self.mapping.items() if key != self.finger}
-        for raw, reason in (
-            ("", "No finger-slot configuration is set"),
-            ("{", "Invalid JSON"),
-            (json.dumps({self.a.pk: self.mapping}), f"No entry for Django Device.pk {self.b.pk}"),
-            (json.dumps({self.b.pk: duplicate}), "Duplicate slot"),
-            (json.dumps({self.b.pk: invalid_number}), "integer slot from 0 through 9"),
-            (json.dumps({self.b.pk: missing_finger}), "No verified slot for Right index"),
+        for slots, reason in (
+            ({}, "No verified slot for Right index"),
+            (duplicate, "Duplicate slot"),
+            (invalid_number, "integer slot from 0 through 9"),
+            (missing_finger, "No verified slot for Right index"),
         ):
-            with self.subTest(reason=reason), patch.dict(os.environ, {
-                "ATTENDANCE_K50_FINGER_SLOTS_FILE": "", "ATTENDANCE_K50_FINGER_SLOTS": raw,
-            }):
+            with self.subTest(reason=reason):
+                Device.objects.filter(pk=self.b.pk).update(finger_slot_map=slots)
                 result = self.action(run, "start")
                 self.assertIn(reason, result["message"])
-                self.assertIn(f"{self.b.name} (Django Device.pk {self.b.pk})", result["message"])
-        with TemporaryDirectory() as folder, patch.dict(os.environ, {
-            "ATTENDANCE_K50_FINGER_SLOTS_FILE": str(Path(folder) / "absent.json"),
-        }):
-            result = self.action(run, "start")
-            self.assertIn("Could not read the UTF-8 file", result["message"])
         self.assertEqual(self.terminals[self.b.pk].calls, [])
         self.assertIsNone(FingerprintCapture.objects.get(pk=run.pk).slot)
 
@@ -294,37 +335,35 @@ class FingerprintWorkflowTests(TestCase):
         capture_url = reverse("fingerprint_capture", args=[run.pk])
         setup_url = reverse("admin:attendance_device_finger_slots", args=[self.b.pk])
         options = f"?capture={run.pk}&finger={self.finger}"
-        with patch.dict(os.environ, {"ATTENDANCE_K50_FINGER_SLOTS_FILE": "", "ATTENDANCE_K50_FINGER_SLOTS": ""}):
-            page = self.client.get(capture_url)
-            self.assertContains(page, 'data-mapping-ready="false"')
-            self.assertContains(page, setup_url)
-            self.assertContains(page, f"{self.b.name} (Django Device.pk {self.b.pk})")
-            self.assertContains(self.client.get(reverse("admin:attendance_device_change", args=[self.b.pk])),
-                                "Finger-slot configuration")
-            duplicate = dict(self.mapping, left_thumb=self.mapping["right_index"])
-            rejected = self.client.post(setup_url + options, duplicate)
-            self.assertContains(rejected, "Duplicate slot")
-            self.b.refresh_from_db()
-            self.assertFalse(self.b.finger_slot_map)
-            saved = self.client.post(setup_url + options, {self.finger: self.slot})
-            self.assertRedirects(saved, capture_url + f"?finger={self.finger}")
-            resumed = self.client.get(saved.url)
-            self.assertContains(resumed, 'data-mapping-ready="true"')
-            self.assertEqual(resumed.context["selected_finger"], self.finger)
-            self.assertEqual(resumed.context["run"].enrollment_id, run.enrollment_id)
-            self.b.refresh_from_db()
-            self.assertEqual(self.b.finger_slot_map, {self.finger: self.slot})
-        # A different valid external map cannot override the saved mapping.
-        alternative = {key: (slot + 1) % 10 for key, slot in self.mapping.items()}
-        with patch.dict(os.environ, {"ATTENDANCE_K50_FINGER_SLOTS": json.dumps({self.b.pk: alternative})}):
-            result = self.action(run, "start")
+        Device.objects.filter(pk=self.b.pk).update(finger_slot_map={})
+        page = self.client.get(capture_url)
+        self.assertContains(page, 'data-mapping-ready="false"')
+        self.assertContains(page, setup_url)
+        self.assertContains(page, "Custom configuration")
+        self.assertContains(self.client.get(reverse("admin:attendance_device_change", args=[self.b.pk])),
+                            "Manage Custom Configuration")
+        duplicate = dict(self.mapping, left_thumb=self.mapping["right_index"])
+        rejected = self.client.post(setup_url + options, {"action": "save", **duplicate})
+        self.assertContains(rejected, "Duplicate slot")
+        self.b.refresh_from_db()
+        self.assertFalse(self.b.finger_slot_map)
+        saved = self.client.post(setup_url + options, {"action": "save", self.finger: self.slot})
+        self.assertRedirects(saved, capture_url + f"?finger={self.finger}")
+        resumed = self.client.get(saved.url)
+        self.assertContains(resumed, 'data-mapping-ready="true"')
+        self.assertEqual(resumed.context["selected_finger"], self.finger)
+        self.assertEqual(resumed.context["run"].enrollment_id, run.enrollment_id)
+        self.b.refresh_from_db()
+        self.assertEqual(self.b.finger_slot_map, {self.finger: self.slot})
+        GlobalFingerSlotConfiguration.objects.update(slots={self.finger: (self.slot + 1) % 10})
+        result = self.action(run, "start")
         self.assertTrue(result["registered"] and result["saved"])
         self.assertIn(("capture", 1, "0012", self.slot), self.terminals[self.b.pk].calls)
         self.assertEqual(Employee.objects.count(), 1)
         self.assertEqual(DeviceEnrollment.objects.count(), 1)
         self.assertEqual(self.terminals[self.a.pk].calls, [])
 
-    def test_admin_prefills_valid_external_map_and_checks_device_change_permission(self):
+    def test_admin_prefills_saved_custom_map_and_checks_device_change_permission(self):
         setup_url = reverse("admin:attendance_device_finger_slots", args=[self.b.pk])
         self.assertEqual(self.client.get(setup_url).context["form"].initial, self.mapping)
         self.reader.is_staff = True
@@ -332,6 +371,43 @@ class FingerprintWorkflowTests(TestCase):
         self.client.force_login(self.reader)
         self.assertEqual(self.client.get(setup_url).status_code, 403)
         self.assertEqual(self.client.post(setup_url, self.mapping).status_code, 403)
+
+    def test_global_change_during_manual_enrollment_keeps_reserved_slot(self):
+        run = self.save_and_enroll(device=self.a)
+        prepared = self.action(run, "manual")
+        self.assertEqual((prepared["state"], prepared["slot"]), ("manual", self.slot))
+        GlobalFingerSlotConfiguration.objects.update(slots={self.finger: 0})
+        self.terminals[self.a.pk].templates[1, self.slot] = RAW_TEST_TEMPLATE
+        self.assertTrue(self.action(run, "read")["saved"])
+        self.assertEqual(FingerprintTemplate.objects.get().slot, self.slot)
+        self.assertIn(("read", 1, self.slot), self.terminals[self.a.pk].calls)
+
+    def test_enrollment_operator_can_use_global_mapping_without_editing_permissions(self):
+        run = self.save_and_enroll(device=self.a)
+        self.reader.user_permissions.add(*Permission.objects.filter(
+            content_type__app_label="attendance", codename__in=("view_employee", "view_deviceenrollment", "enroll_fingerprint"),
+        ))
+        FingerprintCapture.objects.filter(pk=run.pk).update(operator=self.reader)
+        self.client.force_login(self.reader)
+        page = self.client.get(reverse("fingerprint_capture", args=[run.pk]))
+        self.assertContains(page, "Global configuration")
+        self.assertNotContains(page, "data-slot-setup")
+        self.assertTrue(self.action(run, "start")["saved"])
+
+    def test_new_attempt_cannot_reassign_an_existing_slot_to_another_finger(self):
+        first = self.save_and_enroll(device=self.a)
+        self.assertTrue(self.action(first, "start")["saved"])
+        template = FingerprintTemplate.objects.get()
+        ciphertext = bytes(template.ciphertext)
+        GlobalFingerSlotConfiguration.objects.update(slots={"left_thumb": self.slot})
+        second = FingerprintCapture.objects.create(operator=self.operator, enrollment=first.enrollment, pin=first.pin)
+        self.terminals[self.a.pk].calls.clear()
+        response = self.action(second, "start", finger="left_thumb", replace="on")
+        self.assertEqual(response["message"], service.SLOT_CONFLICT)
+        self.assertFalse(response["saved"])
+        self.assertEqual(self.terminals[self.a.pk].calls, [])
+        template.refresh_from_db()
+        self.assertEqual((template.finger, template.slot, bytes(template.ciphertext)), (self.finger, self.slot, ciphertext))
 
     def test_start_reports_each_configuration_failure_before_touching_the_terminal(self):
         run = self.save_and_enroll()

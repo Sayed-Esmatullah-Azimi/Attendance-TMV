@@ -3,32 +3,12 @@
 {% block content %}
     <div class="page-header">
         <div>
-            <p class="eyebrow">Device management</p>
-            <h2 class="page-title">Devices List</h2>
-            <p class="page-subtitle">Connect devices, fetch attendance, and monitor every device from one place.</p>
+            <h2 class="page-title">Devices</h2>
         </div>
-        <a class="btn btn-secondary" href="/admin">Admin Dashboard</a>
+        {% if user.is_staff and perms.attendance.add_device %}<a class="btn btn-success" href="{% url 'admin:attendance_device_add' %}">Add device</a>{% endif %}
     </div>
 
     {% if device_list %}
-        <div class="stat-grid">
-            <div class="stat-card">
-                <span class="stat-label">Total Devices</span>
-                <strong>{{ device_list|length }}</strong>
-                <span class="stat-caption">Registered biometric devices</span>
-            </div>
-            <div class="stat-card">
-                <span class="stat-label">Connection Check</span>
-                <strong id="connected-devices-count">0</strong>
-                <span class="stat-caption">Connected during this session</span>
-            </div>
-            <div class="stat-card">
-                <span class="stat-label">Fetch Results</span>
-                <strong id="successful-fetch-count">0</strong>
-                <span class="stat-caption">Successful fetches this session</span>
-            </div>
-        </div>
-
         <div class="toolbar">
             {% csrf_token %}
             <div class="form-field">
@@ -40,22 +20,17 @@
                 <input type="date" name="end_date" id="all_end_date" max="{{ today|date:'Y-m-d' }}" required>
             </div>
             <div class="toolbar-actions">
-                <button id="all-connect" type="button">All Connect</button>
-                <button id="fetch-all" type="button" class="btn-success">Fetch All</button>
+                <button class="btn btn-secondary" id="all-connect" type="button">Check all connections</button>
+                <button id="fetch-all" type="button" class="btn-success">Fetch attendance for all devices</button>
             </div>
             <div class="summary-group" aria-live="polite">
+                <span><strong id="connected-devices-count">0</strong> connected · <strong id="successful-fetch-count">0</strong> fetched this session</span>
                 <span id="all-connect-summary" class="summary"></span>
                 <span id="fetch-all-summary" class="summary"></span>
             </div>
         </div>
 
         <div class="section-card">
-            <div class="section-header">
-                <div>
-                    <h3>Device Directory</h3>
-                    <p>Review device access details and run connection or attendance actions.</p>
-                </div>
-            </div>
         <div class="table-wrap" role="region" aria-label="Device directory" tabindex="0">
             <table>
                 <thead>
@@ -64,20 +39,18 @@
                     <th class="th">Name</th>
                     <th class="th">Branch</th>
                     <th class="th">IP</th>
-                    <th class="th">Password</th>
                     <th class="th">Connection</th>
-                    <th class="th">Status</th>
-                    <th class="th">Action</th>
+                    <th class="th">Attendance</th>
+                    <th class="th">Actions</th>
                 </tr>
                 </thead>
                 <tbody>
                 {% for device in device_list %}
-                    <tr id="device" data-device-row data-device-id="{{ device.id }}" data-device-name="{{ device.name }}">
+                    <tr data-device-row data-device-id="{{ device.id }}" data-device-name="{{ device.name }}">
                         <td><span class="serial-badge">{{ forloop.counter }}</span></td>
                         <td><strong>{{ device.name }}</strong></td>
                         <td>{{ device.branch|default_if_none:"Branch not assigned" }}</td>
                         <td>{{ device.ip }}</td>
-                        <td>{{ device.password }}</td>
                         <td class="status-cell">
                             <span class="device-status" data-connect-status>
                                 <span class="status-dot"></span>
@@ -92,15 +65,16 @@
                         </td>
                         <td>
                             <div class="action-group">
-                                <a href="/fetch-attendance/{{ device.id }}" class="btn btn-sm">Fetch Attendance</a>
+                                <a href="{% url 'device_details' device.pk %}" class="btn btn-sm">Fetch Attendance</a>
                                 {% if perms.attendance.view_device and perms.attendance.view_employee and perms.attendance.view_deviceenrollment %}
-                                    <a href="{% url 'device_employees' device.pk %}" class="btn btn-sm">Assigned Employees</a>
+                                    <a href="{% url 'device_employees' device.pk %}" class="btn btn-secondary btn-sm">Assigned Employees</a>
                                 {% endif %}
                                 {% if user.is_staff and perms.attendance.change_device %}
-                                    <a href="{% url 'admin:attendance_device_change' device.pk %}" class="btn btn-sm">Edit Device</a>
+                                    <a href="{% url 'admin:attendance_device_change' device.pk %}" class="btn btn-secondary btn-sm">Edit Device</a>
                                 {% endif %}
-                                <button type="button" class="again-connect btn-sm" data-again-connect>Again Connect</button>
-                                <button type="button" class="again-fetch btn-sm" data-again-fetch>Again Fetch</button>
+                                {% if user.is_staff and perms.attendance.view_device and perms.attendance.delete_device %}<a class="row-danger" href="{% url 'delete_device' device.pk %}">Delete device</a>{% endif %}
+                                <button type="button" class="again-connect btn-sm" data-again-connect>Retry connection</button>
+                                <button type="button" class="again-fetch btn-sm" data-again-fetch>Retry fetch</button>
                             </div>
                         </td>
                     </tr>
@@ -340,7 +314,7 @@
                 });
                 allConnectButton.disabled = false;
                 allConnectButton.removeAttribute("aria-busy");
-                allConnectButton.textContent = "All Connect";
+                allConnectButton.textContent = "Check all connections";
                 window.appNotify("info", `All devices processed. Connected: ${connectedCount}, Failed: ${failedCount}.`);
             });
         }
@@ -387,7 +361,7 @@
                 });
                 fetchAllButton.disabled = false;
                 fetchAllButton.removeAttribute("aria-busy");
-                fetchAllButton.textContent = "Fetch All";
+                    fetchAllButton.textContent = "Fetch attendance for all devices";
                 window.appNotify("info", `All devices processed. Success: ${successCount}, Failed: ${failedCount}.`);
             });
         }

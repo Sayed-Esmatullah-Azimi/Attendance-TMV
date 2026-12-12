@@ -4,8 +4,9 @@
 <div class="page-header">
     <h2 class="page-title">{{ employee }}</h2>
     <div class="management-actions">
-        <a class="btn btn-secondary" href="{% url 'employees' %}">Back to Employees</a>
-        {% if perms.attendance.change_employee %}<a class="btn btn-success" href="{% url 'edit_employee' employee.pk %}">Edit Employee</a>{% endif %}
+        <a class="btn btn-secondary" href="{{ employee_list_url }}">Back to Employees</a>
+        {% if perms.attendance.change_employee %}<a class="btn btn-success" href="{% url 'edit_employee' employee.pk %}?return_to={{ employee_list_url|urlencode:'' }}">Edit Employee</a>{% endif %}
+        {% if perms.attendance.delete_employee %}<a class="row-danger" href="{% url 'delete_employee' employee.pk %}?return_to={{ employee_list_url|urlencode:'' }}">Delete employee</a>{% endif %}
     </div>
 </div>
 <div class="panel-card management-panel">
@@ -35,12 +36,12 @@
     <section class="panel-card management-panel">
         <div class="management-actions">
             <h3>Assigned devices</h3>
-            {% if perms.attendance.add_deviceenrollment %}<a class="btn" href="{% url 'add_enrollment' employee.pk %}">Link Terminal</a>{% endif %}
+            {% if perms.attendance.add_deviceenrollment %}<a class="btn" href="{% url 'add_enrollment' employee.pk %}?return_to={{ employee_list_url|urlencode:'' }}">Link Terminal</a>{% endif %}
         </div>
-        <p>Assignments are saved locally. Terminal enrollment status is unverified.</p>
+        {% if not has_verified_fingerprint %}<p class="muted-copy">Terminal enrollment status is unverified.</p>{% endif %}
         <div class="table-wrap">
             <table class="management-table">
-                <thead><tr><th scope="col">Device and branch</th><th scope="col">User ID / PIN</th><th scope="col">Internal UID</th>{% if perms.attendance.change_deviceenrollment %}<th scope="col">Actions</th>{% endif %}</tr></thead>
+                <thead><tr><th scope="col">Device and branch</th><th scope="col">User ID / PIN</th><th scope="col">Internal UID</th>{% if perms.attendance.change_deviceenrollment or perms.attendance.delete_deviceenrollment %}<th scope="col">Actions</th>{% endif %}</tr></thead>
                 <tbody>
                     {% for enrollment in enrollments %}
                         <tr>
@@ -52,9 +53,14 @@
                                 </ul>
                             </td>
                             <td>{{ enrollment.user_id|default:"Not assigned" }}</td><td>{{ enrollment.uid|default_if_none:"—" }}</td>
-                            {% if perms.attendance.change_deviceenrollment %}<td><a class="btn btn-sm" href="{% url 'edit_enrollment' employee.pk enrollment.pk %}">Edit PIN</a></td>{% endif %}
+                            {% if perms.attendance.change_deviceenrollment or perms.attendance.delete_deviceenrollment %}
+                                <td><div class="row-actions">
+                                    {% if perms.attendance.change_deviceenrollment %}<a href="{% url 'edit_enrollment' employee.pk enrollment.pk %}?return_to={{ employee_list_url|urlencode:'' }}">Edit PIN</a>{% endif %}
+                                    {% if perms.attendance.delete_deviceenrollment %}<a class="row-danger" href="{% url 'remove_enrollment' employee.pk enrollment.pk %}?return_to={{ employee_list_url|urlencode:'' }}">Remove device assignment</a>{% endif %}
+                                </div></td>
+                            {% endif %}
                         </tr>
-                    {% empty %}<tr><td colspan="{% if perms.attendance.change_deviceenrollment %}4{% else %}3{% endif %}">No devices assigned.</td></tr>{% endfor %}
+                    {% empty %}<tr><td colspan="{% if perms.attendance.change_deviceenrollment or perms.attendance.delete_deviceenrollment %}4{% else %}3{% endif %}">No devices assigned.</td></tr>{% endfor %}
                 </tbody>
             </table>
         </div>

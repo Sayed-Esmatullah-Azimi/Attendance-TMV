@@ -5,17 +5,17 @@
     {% if device %}
         <div class="page-header">
             <div>
-                <p class="eyebrow">Attendance export</p>
-                <h2 class="page-title">Fetch Attendance Logs</h2>
-                <p class="page-subtitle">Device: <strong>{{ device.name }}</strong></p>
+                <h2 class="page-title">Fetch attendance</h2>
+                <p class="page-subtitle"><strong>{{ device.name }}</strong> · {{ device.branch|default_if_none:"Branch not assigned" }}</p>
             </div>
-            <a class="btn btn-secondary" href="/">Back</a>
+            <a class="btn btn-secondary" href="/">Back to Devices</a>
         </div>
 
         <div id="confirmation-message" class="alert alert-success" role="status" aria-live="polite">
             Attendance logs fetched and saved successfully to CMS &#10003;
         </div>
 
+        <p class="muted-copy">Connect to this device, select the date range, then fetch and send the records to CMS.</p>
         <div class="detail-layout">
             <form id="fetchAttendance" class="panel-card fetch-card date-grid">
                 {% csrf_token %}
@@ -29,7 +29,7 @@
                 </div>
                 <div class="full-span">
                     <button id="fetch-attendance" type="submit" class="btn-success" disabled>
-                        <span id="fetch">Fetch Attendance & Save</span>
+                        <span id="fetch">Fetch attendance and send to CMS</span>
                         <img id="loader" class="loader-icon" src="{% static 'images/loader.gif' %}" alt="">
                     </button>
                 </div>

@@ -1,7 +1,28 @@
 {% extends "admin/change_form.html" %}
+{% load static %}
+{% block extrastyle %}{{ block.super }}<link rel="stylesheet" href="{% static 'css/finger-slots.css' %}">{% endblock %}
+{% block extrahead %}{{ block.super }}<script defer src="{% static 'js/finger-slots.js' %}"></script>{% endblock %}
 {% block object-tools-items %}
+    <li><a href="/">Back to Devices</a></li>
     {% if has_change_permission %}
         <li><a href="{% url 'admin:attendance_device_finger_slots' original.pk %}">Finger-slot configuration</a></li>
     {% endif %}
     {{ block.super }}
+{% endblock %}
+{% block after_field_sets %}
+    {{ block.super }}
+    <section class="slot-settings slot-device-preview" aria-label="Effective finger-slot configuration" data-device-slot-preview>
+        <div data-global-slot-preview{% if not use_global_slots %} hidden{% endif %}>
+            <h2>Global finger-slot configuration</h2>
+            {% include "admin/attendance/finger_slot_fields.html" with form=global_slot_form readonly=True %}
+        </div>
+        <div data-custom-slot-preview{% if use_global_slots %} hidden{% endif %}>
+            <h2>Custom finger-slot configuration</h2>
+            {% if add or original.use_global_finger_slots %}
+                <p>Save the device in Custom mode to configure its slots.</p>
+            {% else %}
+                <a href="{% url 'admin:attendance_device_finger_slots' original.pk %}">Manage Custom Configuration</a>
+            {% endif %}
+        </div>
+    </section>
 {% endblock %}

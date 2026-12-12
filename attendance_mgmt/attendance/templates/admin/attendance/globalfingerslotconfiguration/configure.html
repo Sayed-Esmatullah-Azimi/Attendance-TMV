@@ -1,0 +1,59 @@
+{% extends "admin/base_site.html" %}
+{% load static %}
+{% block extrastyle %}{{ block.super }}<link rel="stylesheet" href="{% static 'css/finger-slots.css' %}">{% endblock %}
+{% block extrahead %}{{ block.super }}<script defer src="{% static 'js/finger-slots.js' %}"></script>{% endblock %}
+{% block content_title %}<h1>{{ title }}</h1>{% endblock %}
+{% block content %}
+<div id="content-main" class="slot-settings">
+    <p class="slot-status">{% if configured == 10 %}Configured{% elif configured %}Partially configured{% else %}Not configured{% endif %} · {{ configured }} of 10 fingers saved</p>
+    <form method="post" class="slot-source">
+        {% csrf_token %}
+        {{ source_form.source_device.label_tag }}{{ source_form.source_device }}
+        <button class="button" name="action" value="load">Load from Device</button>
+        {{ source_form.source_device.errors }}
+    </form>
+    {% if preview_source %}<p role="status">Previewing the saved mapping from <strong>{{ preview_source }}</strong>. Confirm compatibility and save to use these values globally.</p>{% endif %}
+    <form method="post" data-finger-slot-editor>
+        {% csrf_token %}
+        {% include "admin/attendance/finger_slot_fields.html" %}
+        <p class="slot-status" data-slot-count aria-live="polite"></p>
+        <label class="slot-confirm"><input type="checkbox" name="confirm_verified"{% if confirm_verified %} checked{% endif %}> I verified these slot numbers are compatible with devices that use the global configuration.</label>
+        {% if conflicts and not preview_token %}
+            <p class="slot-warning">The proposed mapping conflicts with saved fingerprints on {{ conflicts|length }} device(s). Their original slots are preserved.</p>
+            <label class="slot-confirm"><input type="checkbox" name="confirm_conflicts"> I acknowledge the fingerprint slot conflicts.</label>
+        {% endif %}
+        <div class="submit-row"><button class="button default" name="action" value="save">Save Changes</button><a href="{{ return_url }}">Cancel</a></div>
+    </form>
+
+    {% if bulk_form %}
+        <details class="slot-details"{% if preview_token or bulk_form.errors %} open{% endif %}>
+            <summary>Apply to compatible devices</summary>
+            {% if preview_token %}
+                <form method="post">
+                    {% csrf_token %}
+                    <input type="hidden" name="preview_token" value="{{ preview_token }}">
+                    <p>These devices will switch to Global mode. Their saved custom mappings will remain available.</p>
+                    <ul>{% for device in preview_devices %}<li>{{ device.assignment_label }} · {{ device.ip }}{% if device.pk in conflicts %} · <strong>Conflicts with saved fingerprint slots</strong>{% endif %}</li>{% endfor %}</ul>
+                    <label class="slot-confirm"><input type="checkbox" name="confirm_bulk" required> I verified compatibility for these devices.</label>
+                    {% if conflicts %}<label class="slot-confirm"><input type="checkbox" name="confirm_conflicts" required> I acknowledge the fingerprint slot conflicts. Existing fingerprints keep their slots.</label>{% endif %}
+                    <button class="button default" name="action" value="apply_bulk">Apply Global Configuration</button>
+                    <a href="{% url 'admin:attendance_globalfingerslotconfiguration_changelist' %}">Cancel preview</a>
+                </form>
+            {% else %}
+                <form method="post">
+                    {% csrf_token %}
+                    <p>Devices already in Global mode inherit saved changes automatically.</p>
+                    {{ bulk_form.devices.errors }}{{ bulk_form.devices }}
+                    <button class="button" name="action" value="preview_bulk">Preview Selected Devices</button>
+                </form>
+            {% endif %}
+        </details>
+    {% endif %}
+
+    <details class="slot-details">
+        <summary>Help</summary>
+        <p>Leave unverified fingers set to Not configured. Check physical slot numbering on a designated test profile before applying a mapping to compatible terminals.</p>
+        <p>To import legacy JSON keyed by Django device ID, run <code>python manage.py import_finger_slots --file slots.json</code> for a preview, then add <code>--apply</code> to save. The import also reads <code>ATTENDANCE_K50_FINGER_SLOTS_FILE</code> or <code>ATTENDANCE_K50_FINGER_SLOTS</code> when no file argument is supplied.</p>
+    </details>
+</div>
+{% endblock %}

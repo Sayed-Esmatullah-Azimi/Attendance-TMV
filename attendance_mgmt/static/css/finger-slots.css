@@ -1,0 +1,27 @@
+.slot-settings { max-width: 57rem; color: var(--body-fg); container-type: inline-size; }
+.slot-status { color: var(--body-quiet-color); font-size: .9rem; }
+.slot-hands { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.15rem; margin-block: 1rem; }
+.slot-hand { min-width: 0; padding: .8rem 1rem 1rem; border: 1px solid var(--hairline-color); border-radius: .6rem; }
+.slot-hand legend { padding-inline: .35rem; font-size: 1rem; font-weight: 650; }
+.slot-field { display: grid; grid-template-columns: minmax(3.5rem, 1fr) minmax(0, 1.35fr); gap: .25rem .75rem; align-items: center; margin-block: .45rem; }
+.slot-field select { margin: 0; box-sizing: border-box; width: 100%; min-height: 2.45rem; }
+.slot-field .errorlist { grid-column: 1 / -1; }
+.slot-value { display: flex; align-items: center; min-height: 2.3rem; padding-inline: .65rem; background: var(--darkened-bg); border-radius: .3rem; }
+.slot-source { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-block: 1rem; }
+.slot-source select { margin: 0; max-width: 100%; min-height: 2.45rem; }
+.slot-settings .button { margin: 0; cursor: pointer; }
+.slot-confirm { display: flex; gap: .55rem; align-items: baseline; margin-block: .6rem; }
+.slot-confirm input { flex: none; }
+.slot-details { border-block-start: 1px solid var(--hairline-color); margin-block: 1rem; padding-block-start: .65rem; }
+.slot-details summary { cursor: pointer; font-weight: 650; margin-block-end: .6rem; }
+.slot-details code { overflow-wrap: anywhere; }
+.slot-warning { border-inline-start: .2rem solid var(--message-warning-bg); padding-inline-start: .65rem; font-weight: 650; }
+.slot-device-meta { display: flex; flex-wrap: wrap; gap: .75rem 1.5rem; margin-block: 1rem; }
+.slot-device-meta dt { color: var(--body-quiet-color); }
+.slot-device-meta dd { margin: .25rem 0 0; font-weight: 650; }
+.slot-device-preview { padding-block: 1rem; }
+.field-confirm_slot_conflicts:not(.errors) { display: none; }
+
+@container (max-width: 34rem) {
+    .slot-hands { grid-template-columns: minmax(0, 1fr); }
+}

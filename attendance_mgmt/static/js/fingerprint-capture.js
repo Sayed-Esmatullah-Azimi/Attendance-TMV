@@ -16,13 +16,16 @@
     const replacement = form.querySelector("[data-replacement]");
     const setup = form.querySelector("[data-slot-setup]");
     const slotHelp = form.querySelector("[data-slot-help]");
+    const mappingMode = form.querySelector("[data-mapping-mode]");
     const owner = form.querySelector("[data-owner-confirmation]");
     const manualGuide = form.querySelector("[data-manual-guide]");
     const manualSlot = form.querySelector("[data-manual-slot]");
     const blocker = form.querySelector("[data-blocker]");
     const blockerLink = form.querySelector("[data-blocker-link]");
     const blockerDescription = form.querySelector("[data-blocker-description]");
-    const remoteCapture = dialog.dataset.remoteCapture !== "false";
+    const selectedFinger = form.querySelector("[data-selected-finger]");
+    const remoteEnrollmentNote = form.querySelector("[data-remote-enrollment-note]");
+    let remoteEnrollmentEnabled = dialog.dataset.remoteEnrollmentEnabled === "true";
     let mappingReady = dialog.dataset.mappingReady === "true";
     let operation;
     let cancelling = false;
@@ -40,7 +43,8 @@
         const scanning = Boolean(operation) || running;
         const blocked = busy || scanning || cancelling || cancelRequested || finished || closed;
         const cannotPrepare = blocked || !mappingReady || recoveredSlot || !finger.value;
-        start.disabled = cannotPrepare || !remoteCapture;
+        start.disabled = cannotPrepare || !remoteEnrollmentEnabled;
+        remoteEnrollmentNote.hidden = remoteEnrollmentEnabled;
         if (manual) manual.disabled = cannotPrepare;
         read.disabled = blocked;
         ok.disabled = !finished;
@@ -49,6 +53,10 @@
         for (const node of fingers) {
             node.setAttribute("aria-checked", String(node.dataset.finger === finger.value));
             node.setAttribute("aria-disabled", String(lockedFinger || scanning || cancelling || finished));
+        }
+        if (selectedFinger) {
+            const selected = fingers.find(node => node.dataset.finger === finger.value);
+            selectedFinger.textContent = "Selected finger: " + (selected ? selected.getAttribute("aria-label") : "choose on either hand");
         }
     }
 
@@ -59,7 +67,7 @@
             slotHelp.hidden = mappingReady;
             if (!busy) {
                 status.textContent = mappingReady ? "Ready" : "Finger-slot setup required";
-                message.textContent = mappingReady ? "Ready to start." : "Configure the selected finger before starting.";
+                message.textContent = mappingReady ? "Selected finger is ready." : "This finger has no configured slot.";
             }
             if (setup) {
                 const url = new URL(setup.href);
@@ -86,7 +94,16 @@
         });
     });
 
+    function updateConfiguration(data) {
+        remoteEnrollmentEnabled = data.remote_enrollment_enabled;
+        mappingMode.textContent = `${data.mapping_mode} configuration`;
+        for (const node of fingers) node.dataset.slotReady = String(data.mapped_fingers.includes(node.dataset.finger));
+        mappingReady = data.slot !== null || data.mapped_fingers.includes(finger.value);
+        slotHelp.hidden = mappingReady || (!finger.value && data.mapped_fingers.length > 0);
+    }
+
     function display(data, initial = false) {
+        updateConfiguration(data);
         finished = data.saved && data.verified;
         recoveredSlot = data.read_only ?? (data.verified && !data.saved);
         busy = Boolean(data.busy);
@@ -187,8 +204,8 @@
             if (wasCancelling && (result.closed || result.saved)) leave();
         }
     });
-    setInterval(async () => {
-        if (polling || !(operation || busy || running || cancelling)) return;
+    async function refreshStatus(availabilityOnly = false) {
+        if (polling) return;
         const stamp = revision;
         polling = true;
         try {
@@ -196,6 +213,16 @@
             if (!response.ok || response.redirected) return;
             const result = await response.json();
             if (stamp !== revision || (operation && !result.running && !result.cancelling)) return;
+            if (availabilityOnly) {
+                const wasReady = mappingReady;
+                updateConfiguration(result);
+                if (wasReady !== mappingReady && !operation && !busy && !running && !finished && !closed && finger.value) {
+                    status.textContent = mappingReady ? "Ready" : "Finger-slot setup required";
+                    message.textContent = mappingReady ? "Selected finger is ready." : "This finger has no configured slot.";
+                }
+                buttons();
+                return;
+            }
             const wasCancelling = cancelling;
             cancelling = result.cancelling;
             display(result);
@@ -205,7 +232,11 @@
         } finally {
             polling = false;
         }
+    }
+    setInterval(() => {
+        if (operation || busy || running || cancelling) refreshStatus();
     }, 600);
+    window.addEventListener("focus", () => refreshStatus(true));
     close.addEventListener("click", cancelCapture);
     ok.addEventListener("click", leave);
     dialog.addEventListener("cancel", event => {

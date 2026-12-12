@@ -28,7 +28,8 @@ class FingerprintRecoveryBrowserTests(StaticLiveServerTestCase):
         self.operator = get_user_model().objects.create_superuser(username="browser-enrollment-operator")
         self.branch = Branch.objects.create(type="school", branch_name="Synthetic branch")
         self.device = Device.objects.create(
-            pk=47, name="Synthetic terminal", ip="192.0.2.47", password="0", branch=self.branch,
+            name="Synthetic terminal", ip="192.0.2.47", password="0", branch=self.branch,
+            use_global_finger_slots=False,
             finger_slot_map={finger: slot for slot, finger in enumerate(service.FINGERS)},
         )
         self.terminal = FakeTerminal()
@@ -38,7 +39,6 @@ class FingerprintRecoveryBrowserTests(StaticLiveServerTestCase):
         self.cookie = self.client.cookies[settings.SESSION_COOKIE_NAME].value
         self.enterContext(patch.object(service, "PyzkFingerprintAdapter", return_value=self.terminal))
         self.enterContext(patch.dict(os.environ, {
-            "ATTENDANCE_K50_REMOTE_CAPTURE_DEVICES": "47",
             "ATTENDANCE_FINGERPRINT_KEY": base64.urlsafe_b64encode(b"t" * 32).decode(),
         }))
 
@@ -64,12 +64,106 @@ class FingerprintRecoveryBrowserTests(StaticLiveServerTestCase):
     def open_from_employee(self, page, assignment):
         page.goto(self.live_server_url + reverse("edit_employee", args=[assignment.employee_id]))
         page.locator("#id_user_id").fill(assignment.user_id)
-        page.locator("#fingerprint-device").select_option("47")
+        page.locator("#fingerprint-device").select_option(str(self.device.pk))
         page.get_by_role("button", name="Save and enroll fingerprint").click()
         page.wait_for_url("**/fingerprints/capture/**")
 
     def url(self, run):
         return self.live_server_url + reverse("fingerprint_capture", args=[run.pk])
+
+    def test_slot_settings_layout_at_desktop_tablet_and_mobile_widths(self):
+        inheriting = Device.objects.create(name="Inherited terminal", ip="192.0.2.55", password="0", branch=self.branch)
+        run = self.attempt(self.first)
+        global_url = self.live_server_url + reverse("admin:attendance_globalfingerslotconfiguration_changelist")
+        sizes = ((1440, 900, False), (820, 1000, False), (390, 844, True))
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(channel="chrome")
+            try:
+                page = self.context(browser).new_page()
+                for width, height, stacked in sizes:
+                    with self.subTest(width=width):
+                        page.set_viewport_size({"width": width, "height": height})
+                        page.goto(global_url)
+                        expect(page.get_by_role("heading", name="Global Finger-slot Configuration")).to_be_visible()
+                        expect(page.get_by_text("0 of 10 fingers configured")).to_be_visible()
+                        expect(page.locator("details", has_text="Help")).not_to_have_attribute("open", "")
+                        hands = page.locator(".slot-hand")
+                        left, right = (hands.nth(index).bounding_box() for index in range(2))
+                        self.assertAlmostEqual(left["width"], right["width"], delta=1)
+                        if stacked:
+                            self.assertGreater(right["y"], left["y"] + left["height"])
+                        else:
+                            self.assertAlmostEqual(left["y"], right["y"], delta=1)
+                            self.assertGreater(right["x"], left["x"] + left["width"])
+                        self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+
+                page.emulate_media(color_scheme="light")
+                light = page.locator("html").evaluate("node => getComputedStyle(node).getPropertyValue('--body-bg').trim()")
+                page.emulate_media(color_scheme="dark")
+                dark = page.locator("html").evaluate("node => getComputedStyle(node).getPropertyValue('--body-bg').trim()")
+                self.assertNotEqual(light, dark)
+                page.locator("#id_source_device").select_option(str(self.device.pk))
+                page.get_by_role("button", name="Load from Device").click()
+                expect(page.get_by_text("10 of 10 fingers configured")).to_be_visible()
+                expect(page.locator("#id_left_thumb")).to_have_value("0")
+                page.get_by_role("checkbox", name="I verified these slot numbers", exact=False).check()
+                page.get_by_role("button", name="Save Changes").click()
+                expect(page.get_by_text("10 of 10 fingers saved", exact=False)).to_be_visible()
+
+                for width, height, _ in sizes:
+                    with self.subTest(device_pages_width=width):
+                        page.set_viewport_size({"width": width, "height": height})
+                        page.goto(self.live_server_url + reverse("admin:attendance_device_finger_slots", args=[inheriting.pk]))
+                        expect(page.get_by_text("This device uses the global finger-slot configuration.")).to_be_visible()
+                        expect(page.locator(".slot-hand select")).to_have_count(0)
+                        self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+                        page.goto(self.live_server_url + reverse("admin:attendance_device_finger_slots", args=[self.device.pk]))
+                        expect(page.locator(".slot-hand select")).to_have_count(10)
+                        self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+                page.goto(self.url(run))
+                expect(page.locator("[data-mapping-mode]")).to_have_text("Custom configuration")
+                page.get_by_role("radio", name="Left thumb").press("Space")
+                expect(page.get_by_role("button", name="Start", exact=True)).to_be_enabled()
+                page.goto(self.live_server_url + reverse("admin:attendance_device_add"))
+                mode = page.get_by_label("Use Global Finger-slot Configuration")
+                expect(mode).to_be_checked()
+                expect(page.locator("[data-global-slot-preview]")).to_be_visible()
+                mode.uncheck()
+                expect(page.locator("[data-global-slot-preview]")).to_be_hidden()
+                expect(page.locator("[data-custom-slot-preview]")).to_be_visible()
+            finally:
+                browser.close()
+
+    def test_open_dialog_updates_remote_enrollment_controls_when_refocused(self):
+        run = self.attempt(self.first)
+        Device.objects.filter(pk=self.device.pk).update(remote_enrollment_enabled=False)
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(channel="chrome")
+            try:
+                context = self.context(browser)
+                page = context.new_page()
+                page.goto(self.url(run))
+                page.get_by_role("radio", name="Right index").press("Space")
+                start = page.get_by_role("button", name="Start", exact=True)
+                note = page.locator("[data-remote-enrollment-note]")
+                expect(start).to_be_disabled()
+                expect(note).to_be_visible()
+                expect(page.get_by_role("button", name="Use terminal sensor manually")).to_be_enabled()
+
+                admin_page = context.new_page()
+                admin_url = reverse("admin:attendance_device_change", args=[self.device.pk])
+                admin_page.goto(self.live_server_url + admin_url)
+                admin_page.get_by_label("Enable Remote Fingerprint Enrollment").check()
+                admin_page.get_by_role("button", name="Save", exact=True).click()
+                expect(admin_page).to_have_url(self.live_server_url + reverse("admin:attendance_device_changelist"))
+                # Headless Chromium does not consistently emit window focus when switching tabs.
+                page.evaluate("window.dispatchEvent(new Event('focus'))")
+                expect(start).to_be_enabled()
+                expect(note).to_be_hidden()
+                start.click()
+                expect(page.locator("[data-saved]")).to_have_text("Yes")
+            finally:
+                browser.close()
 
     def test_manual_attempt_recovery_and_automatic_enrollment_with_pending_save_on_same_device(self):
         manual = self.attempt(self.first, state=service.State.MANUAL, finger="left_ring",

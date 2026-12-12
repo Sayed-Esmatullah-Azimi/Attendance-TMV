@@ -8,10 +8,11 @@
         {% if perms.attendance.add_department and not groups %}<a class="btn btn-success" href="{% url 'add_department' %}">Add Department</a>{% endif %}
     </div>
 </div>
-<section class="panel-card management-panel">
+<section class="panel-card management-panel department-workspace">
     {% if selected %}
-        <div class="management-actions" aria-label="Actions for {{ selected }}">
-            <strong>{{ selected }}</strong>
+        <div class="department-selection" aria-label="Actions for {{ selected }}">
+            <div><p class="muted-copy">{{ selected_branch|default_if_none:"No branch assigned" }}</p><h3>{{ selected_path }}</h3></div>
+            <div class="management-actions">
             {% if perms.attendance.add_department %}
                 <a class="btn btn-secondary" href="{% url 'add_child_department' selected.pk %}">Add Subdepartment</a>
             {% endif %}
@@ -19,8 +20,10 @@
                 <a class="btn btn-success" href="{% url 'add_department_employee' selected.pk %}">Add Employee</a>
             {% endif %}
             {% if perms.attendance.change_department %}
-                <a class="btn" href="{% url 'edit_department' selected.pk %}">Edit Department</a>
+                <a class="btn btn-secondary" href="{% url 'edit_department' selected.pk %}">Edit Department</a>
             {% endif %}
+            {% if perms.attendance.delete_department %}<a class="row-danger" href="{% url 'delete_department' selected.pk %}">Delete department</a>{% endif %}
+            </div>
         </div>
     {% elif selected_branch %}
         <div class="management-actions" aria-label="Actions for {{ selected_branch }}">
@@ -37,7 +40,7 @@
             <details{% if group.open %} open{% endif %}>
                 <summary>
                     {% if group.branch %}
-                        <a href="?branch={{ group.branch.pk }}"{% if selected_branch == group.branch %} aria-current="true"{% endif %}>{{ group.branch }}</a>
+                        <a href="?branch={{ group.branch.pk }}"{% if not selected and selected_branch == group.branch %} aria-current="true"{% endif %}>{{ group.branch }}</a>
                     {% else %}
                         No branch assigned
                     {% endif %}

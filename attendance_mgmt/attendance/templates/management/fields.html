@@ -1,7 +1,7 @@
 {% for field in fields %}
     {% if field %}
     <div class="management-field">
-        {{ field.label_tag }}
+        {% if field.id_for_label %}<label for="{{ field.id_for_label }}">{{ field.label }}{% if field.field.required %} <small class="required-mark">Required</small>{% endif %}</label>{% else %}{{ field.label_tag }}{% endif %}
         {{ field }}
         {{ field.errors }}
         {% if field.help_text %}<small>{{ field.help_text }}</small>{% endif %}
@@ -10,7 +10,6 @@
         <div class="management-field">
             <strong>Fingerprint</strong>
             <span>{% if has_verified_fingerprint %}Saved fingerprints available{% else %}Pending enrollment{% endif %}</span>
-            <small>Choose the terminal under Device and fingerprint to enroll or read a finger slot.</small>
         </div>
     {% endif %}
 {% endfor %}

@@ -1,0 +1,22 @@
+{% extends "management/base.html" %}
+{% block title %}{{ action }} · AttendFlow{% endblock %}
+{% block content %}
+<header class="page-header"><h2 class="page-title">{{ action }}</h2></header>
+<section class="panel-card management-panel confirm-panel" aria-labelledby="record-name">
+    <h3 id="record-name">{{ label }}</h3>
+    {% if blocked %}
+        <div class="management-notice" role="status">
+            <strong>This record is protected.</strong>
+            <ul>{% for reason in blocked %}<li>{{ reason }}</li>{% endfor %}</ul>
+        </div>
+        <div><a class="btn btn-secondary" href="{{ cancel_url }}">Back</a></div>
+    {% else %}
+        <p>{{ consequence }} No data is removed from the physical terminal.</p>
+        <form method="post" class="management-actions">
+            {% csrf_token %}
+            <button class="btn btn-danger" type="submit">{{ action }}</button>
+            <a class="btn btn-secondary" href="{{ cancel_url }}">Cancel</a>
+        </form>
+    {% endif %}
+</section>
+{% endblock %}

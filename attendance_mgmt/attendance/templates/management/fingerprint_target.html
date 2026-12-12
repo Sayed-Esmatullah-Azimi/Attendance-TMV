@@ -1,9 +1,9 @@
 <section class="management-section" id="fingerprint-target" data-employee="{{ record.pk|default:'' }}"
          data-options-url="{% url 'fingerprint_devices' %}">
-    <h3>Device and fingerprint</h3>
+    <h3>Fingerprint enrollment</h3>
     <input type="hidden" name="fingerprint_form" value="{{ fingerprint_form_token }}">
     <div class="management-field">
-        <label for="fingerprint-device">Enrollment target</label>
+        <label for="fingerprint-device">Device for this fingerprint scan</label>
         <select id="fingerprint-device" name="fingerprint_device">
             <option value="">Select a terminal</option>
             {% for device in capture_picker.devices %}
@@ -17,9 +17,11 @@
     <p aria-live="polite" data-picker-state>{{ capture_picker.empty }}</p>
     <button type="button" class="btn btn-sm" data-picker-retry hidden>Reload devices</button>
     <p data-unassigned-help{% if not capture_picker.unassigned %} hidden{% endif %}>
-        For a K50 without a branch, open <a href="{% url 'index' %}">Devices</a>, choose <strong>Edit Device</strong>, and assign its branch.
+        For a K50 without a branch, open <a href="/">Devices</a>, choose <strong>Edit Device</strong>, and assign its branch.
     </p>
-    <p aria-live="polite"><strong data-terminal-label></strong> <span data-terminal-status></span>
+    <p>Choose one terminal for this scan. After it connects, use <strong>Save and enroll fingerprint</strong>.</p>
+    <p class="terminal-status" aria-live="polite"><strong data-terminal-label></strong> <span data-terminal-status></span>
+        <span data-terminal-slot-mode></span>
         <time data-terminal-checked></time> <span data-terminal-message></span></p>
     <button type="button" class="btn btn-sm" data-terminal-retry hidden>Connect / Retry</button>
 </section>

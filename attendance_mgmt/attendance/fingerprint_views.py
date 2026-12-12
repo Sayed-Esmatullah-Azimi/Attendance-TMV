@@ -44,13 +44,16 @@ def fingerprint_connection(request, device_pk):
         message = "This terminal is busy. Open fingerprint enrollment to review the attempt."
     except Exception:
         message = "Check the terminal’s connection and retry."
-    return JsonResponse({"connected": connected, "busy": busy,
+    return JsonResponse({"connected": connected, "busy": busy, "mapping_mode": slot_mapping(device).source,
                          "checked_at": timezone.now().isoformat(), "message": message})
 
 
 def capture_status(request, run, error=""):
     other, locked = service.terminal_activity(run)
     run.refresh_from_db()
+    device = run.enrollment.device
+    remote_enrollment_enabled = device.remote_enrollment_enabled
+    mapped_fingers = [run.finger] if run.slot is not None else list(slot_mapping(device).slots)
     running = locked and not other and run.state in (*service.HARDWARE_STATES, service.State.PENDING)
     busy = bool(other) or (locked and not running) or error == service.DEVICE_BUSY
     recovery = not locked and run.state in service.HARDWARE_STATES
@@ -70,9 +73,13 @@ def capture_status(request, run, error=""):
         else:
             message = "The terminal is in use. Wait for it to finish or ask a device administrator to review the attempt."
     elif recovery and not message:
-        message = "No Django operation is running. Start can retry after restoring normal verification, or Cancel can release this attempt."
+        retry = "Start" if remote_enrollment_enabled else "Use terminal sensor manually"
+        message = f"No Django operation is running. Choose {retry} to retry after restoring normal verification, or Cancel to release this attempt."
     return {
         "state": run.state, "label": label, "message": message,
+        "remote_enrollment_enabled": remote_enrollment_enabled,
+        "mapping_mode": "Global" if device.use_global_finger_slots else "Custom",
+        "mapped_fingers": mapped_fingers,
         "blocker": blocker, "busy": busy, "running": running,
         "read_only": bool(run.verified_digest) and run.state != service.State.SAVED,
         "closed": run.state == service.State.CANCELLED, "cancel_requested": run.cancel_requested,
@@ -111,31 +118,33 @@ def fingerprint_capture(request, pk):
         return JsonResponse(capture_status(request, run))
     initial_status = capture_status(request, run)
     device = run.enrollment.device
-    mapping = slot_mapping(device)
     selected_finger = run.finger or request.GET.get("finger", "")
     if selected_finger not in FINGERS:
         selected_finger = ""
     setup_url = ""
-    if request.user.is_staff and request.user.has_perm("attendance.change_device"):
+    if (request.user.is_staff and device.use_global_finger_slots and
+            request.user.has_perm("attendance.change_globalfingerslotconfiguration")):
+        setup_url = reverse("admin:attendance_globalfingerslotconfiguration_changelist")
+    elif request.user.is_staff and request.user.has_perm("attendance.change_device"):
         setup_url = reverse("admin:attendance_device_finger_slots", args=[device.pk]) + "?" + urlencode({
             "capture": run.pk, "finger": selected_finger,
         })
     has_reserved_slot = run.slot is not None
-    mapping_ready = has_reserved_slot or selected_finger in mapping.slots
-    setup_required = not has_reserved_slot and (bool(mapping.error) or bool(selected_finger and not mapping_ready))
+    mapped_fingers = initial_status["mapped_fingers"]
+    mapping_ready = has_reserved_slot or selected_finger in mapped_fingers
+    setup_required = not has_reserved_slot and (not mapped_fingers or bool(selected_finger and not mapping_ready))
     return render(request, "management/fingerprint_capture.html", {
         "run": run, "fingers": FINGERS, "selected_finger": selected_finger,
         "mapping_ready": mapping_ready, "setup_required": setup_required,
-        "mapped_fingers": [run.finger] if has_reserved_slot else mapping.slots,
+        "mapped_fingers": mapped_fingers,
         "capture_label": initial_status["label"] if initial_status["busy"] or initial_status["closed"] or has_reserved_slot else (
             "Finger-slot setup required" if setup_required else "Ready" if selected_finger else "Choose a finger"
         ),
-        "mapping_message": "Using the slot reserved for this enrollment." if has_reserved_slot else mapping.diagnostic(device),
         "capture_message": initial_status["message"],
         "capture_status": initial_status,
         "setup_url": setup_url,
         "owner_confirmation_required": run.message == service.OWNER_CONFIRMATION,
-        "remote_capture": service.remote_capture_enabled(device.pk),
+        "remote_enrollment_disabled_message": service.REMOTE_ENROLLMENT_DISABLED,
         "employee_url": reverse("employee_details", args=[run.enrollment.employee_id]),
         "pin_url": reverse("edit_enrollment", args=[run.enrollment.employee_id, run.enrollment_id]),
     })

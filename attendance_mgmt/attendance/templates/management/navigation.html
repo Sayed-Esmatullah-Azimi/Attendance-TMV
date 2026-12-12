@@ -1,12 +1,25 @@
+<div class="task-group">
+    <p class="task-group-label">Attendance</p>
+    <a class="task-link" href="/" {% if request.path == '/' or request.path|slice:':9' == '/devices/' or request.path|slice:':18' == '/fetch-attendance/' %}aria-current="page"{% endif %}>Devices</a>
+    <a class="task-link" href="/polls/" {% if request.path|slice:':7' == '/polls/' %}aria-current="page"{% endif %}>Attendance Logs</a>
+</div>
+{% if perms.attendance.view_branch or perms.attendance.view_department or perms.attendance.view_employee or perms.attendance.import_cms and not user.is_staff %}
+<div class="task-group">
+<p class="task-group-label">Organization</p>
 {% if perms.attendance.view_branch %}
-    <a href="{% url 'branches' %}" {% if request.path|slice:':10' == '/branches/' %}class="is-active" aria-current="page"{% endif %}>Branches</a>
+    <a class="task-link" href="{% url 'branches' %}" {% if request.path|slice:':10' == '/branches/' %}aria-current="page"{% endif %}>Branches</a>
 {% endif %}
 {% if perms.attendance.view_department %}
-    <a href="{% url 'departments' %}" {% if request.path|slice:':13' == '/departments/' %}class="is-active" aria-current="page"{% endif %}>Departments</a>
+    <a class="task-link" href="{% url 'departments' %}" {% if request.path|slice:':13' == '/departments/' %}aria-current="page"{% endif %}>Departments</a>
 {% endif %}
 {% if perms.attendance.view_employee %}
-    <a href="{% url 'employees' %}" {% if request.path|slice:':11' == '/employees/' %}class="is-active" aria-current="page"{% endif %}>Employees</a>
+    <a class="task-link" href="{% url 'employees' %}" {% if request.path|slice:':11' == '/employees/' or request.path|slice:':14' == '/fingerprints/' %}aria-current="page"{% endif %}>Employees</a>
 {% endif %}
-{% if perms.attendance.import_cms %}
-    <a href="{% url 'cms_import' %}" {% if request.path == '/cms-import/' %}class="is-active" aria-current="page"{% endif %}>Import from CMS</a>
+{% if perms.attendance.import_cms and not user.is_staff %}
+    <a class="task-link" href="{% url 'cms_import' %}" {% if request.path == '/cms-import/' %}aria-current="page"{% endif %}>Import from CMS</a>
+{% endif %}
+</div>
+{% endif %}
+{% if user.is_staff %}
+    <a class="task-link administration-entry" href="{% url 'admin:index' %}"{% if request.path == '/cms-import/' %} aria-current="location"{% endif %}>Administration</a>
 {% endif %}

@@ -2,6 +2,7 @@ import hmac
 import os
 
 from django.db import DatabaseError, transaction
+from django.db.models import Q
 from django.utils import timezone
 from django.views.decorators.debug import sensitive_variables
 
@@ -17,8 +18,12 @@ State = FingerprintCapture.State
 HARDWARE_STATES = (State.CONNECTING, State.WAITING, State.READING)
 ACTIVE_STATES = (*HARDWARE_STATES, State.MANUAL)
 DEVICE_BUSY = "This terminal already has an operation in progress."
+REMOTE_ENROLLMENT_DISABLED = (
+    "Remote enrollment is disabled for this device. Use the terminal sensor manually."
+)
 RECOVERY_REQUIRED = "The terminal did not confirm a return to normal verification. Check the terminal and retry recovery."
 TEMPLATE_PRESENT = "This slot now contains a fingerprint. Use Read and save fingerprint to verify it without rescanning."
+SLOT_CONFLICT = "This slot conflicts with a saved fingerprint for this employee. Ask an administrator to review the finger-slot configuration."
 OWNER_CONFIRMATION = (
     "This User ID already exists on the selected terminal. Verify the employee, exact PIN, and terminal UID, "
     "then confirm ownership here. Use Review local UID if the assignment does not have the verified UID."
@@ -27,12 +32,6 @@ OWNER_CONFIRMATION = (
 
 class EnrollmentProblem(Exception):
     pass
-
-
-def remote_capture_enabled(device_id):
-    return str(device_id) in {
-        value.strip() for value in os.environ.get("ATTENDANCE_K50_REMOTE_CAPTURE_DEVICES", "").split(",")
-    }
 
 
 def terminal_attempts(device_id):
@@ -131,6 +130,14 @@ def verified_user(run, adapter, allow_create, confirm_owner=False):
     return user.uid
 
 
+def check_saved_slot(enrollment_id, finger, slot):
+    conflicts = FingerprintTemplate.objects.filter(enrollment_id=enrollment_id).filter(
+        (Q(slot=slot) & ~Q(finger=finger)) | (Q(finger=finger) & ~Q(slot=slot)),
+    )
+    if conflicts.exists():
+        raise EnrollmentProblem(SLOT_CONFLICT)
+
+
 @sensitive_variables()
 def store_template(run, plaintext, cipher):
     nonce = os.urandom(12)
@@ -140,6 +147,7 @@ def store_template(run, plaintext, cipher):
         enrollment = DeviceEnrollment.objects.get(pk=run.enrollment_id)
         if enrollment.user_id != run.pin or enrollment.uid != run.enrollment.verified_uid or cancelled(run):
             raise CaptureCancelled
+        check_saved_slot(enrollment.pk, run.finger, run.slot)
         FingerprintTemplate.objects.update_or_create(
             enrollment=enrollment, slot=run.slot,
             defaults={"finger": run.finger, "ciphertext": ciphertext, "captured_at": timezone.now()},
@@ -230,8 +238,10 @@ def _capture_operation(run, device, action, finger, replace, confirm_owner):
         return "Use Read and save fingerprint to retry this verified slot."
     if run.cancel_requested:
         return "Cancellation is pending. Use Cancel to finish recovering this attempt."
-    if action == "start" and not remote_capture_enabled(device.pk):
-        return f"Remote enrollment is disabled. Add Django Device.pk {device.pk} to ATTENDANCE_K50_REMOTE_CAPTURE_DEVICES."
+    if action in ("start", "manual"):
+        device.refresh_from_db(fields=["remote_enrollment_enabled", "use_global_finger_slots", "finger_slot_map"])
+    if action == "start" and not device.remote_enrollment_enabled:
+        return REMOTE_ENROLLMENT_DISABLED
     adapter = None
     needs_recovery = run.state in ACTIVE_STATES
     manual_read = run.state == State.MANUAL
@@ -241,11 +251,14 @@ def _capture_operation(run, device, action, finger, replace, confirm_owner):
             mapping = slot_mapping(device)
             problem = mapping.problem_for(finger)
             if problem:
-                raise EnrollmentProblem(f"{device.name} (Django Device.pk {device.pk}). {problem}")
+                raise EnrollmentProblem(problem)
             slot = mapping.slots[finger]
+            check_saved_slot(run.enrollment_id, finger, slot)
             update(run, finger=finger, slot=slot)
         elif finger and finger != run.finger:
             raise EnrollmentProblem("This enrollment is tied to another finger. Open a new enrollment to change it.")
+        else:
+            check_saved_slot(run.enrollment_id, run.finger, run.slot)
         if not FingerprintCapture.objects.filter(pk=run.pk, cancel_requested=False).update(
             state=State.CONNECTING, message="",
         ):

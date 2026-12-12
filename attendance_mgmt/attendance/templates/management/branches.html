@@ -10,12 +10,17 @@
 </div>
 <div class="section-card table-wrap">
 <table class="management-table">
-    <thead><tr><th scope="col">Name</th><th scope="col">Code</th><th scope="col">Type</th><th scope="col">Status</th>{% if perms.attendance.change_branch %}<th scope="col">Actions</th>{% endif %}</tr></thead>
+    <thead><tr><th scope="col">Name</th><th scope="col">Code</th><th scope="col">Type</th><th scope="col">Status</th>{% if perms.attendance.change_branch or perms.attendance.delete_branch %}<th scope="col">Actions</th>{% endif %}</tr></thead>
     <tbody>
         {% for branch in branches %}
         <tr>
             <td>{{ branch }}</td><td>{{ branch.code|default:"—" }}</td><td>{{ branch.get_type_display }}</td><td>{{ branch.status|default:"—" }}</td>
-            {% if perms.attendance.change_branch %}<td><a class="btn btn-sm" href="{% url 'edit_branch' branch.pk %}">Edit</a></td>{% endif %}
+            {% if perms.attendance.change_branch or perms.attendance.delete_branch %}
+                <td><div class="row-actions">
+                    {% if perms.attendance.change_branch %}<a href="{% url 'edit_branch' branch.pk %}">Edit branch</a>{% endif %}
+                    {% if perms.attendance.delete_branch %}<a class="row-danger" href="{% url 'delete_branch' branch.pk %}">Delete branch</a>{% endif %}
+                </div></td>
+            {% endif %}
         </tr>
         {% empty %}<tr><td colspan="5">No branches yet.</td></tr>{% endfor %}
     </tbody>

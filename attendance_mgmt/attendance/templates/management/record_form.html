@@ -3,14 +3,14 @@
 {% block content %}
 <div class="page-header">
     <h2 class="page-title">{{ title }}</h2>
-    <a href="{{ return_url }}" class="btn btn-secondary">Cancel</a>
+    <a href="{{ cancel_url|default:return_url }}" class="btn btn-secondary">Cancel</a>
 </div>
 <form method="post" class="panel-card management-panel"{% if employee_form %} id="employee-form" data-original-branch="{{ form.original_branch_id|default_if_none:'' }}" data-original-department="{{ form.original_department_id|default_if_none:'' }}"{% endif %}>
     {% csrf_token %}
     {{ form.non_field_errors }}
     {% for hidden in form.hidden_fields %}{{ hidden }}{% endfor %}
     {% if record %}
-        {% include "management/metadata.html" %}
+        <details class="record-metadata"><summary>Record information</summary>{% include "management/metadata.html" %}</details>
     {% endif %}
     {% if employee_form %}
         {% if department_path %}
@@ -24,6 +24,7 @@
             </section>
         {% endif %}
     {% endif %}
+    {% if employee_form %}<h3 class="form-heading">Employee and terminal profile</h3>{% endif %}
     <div class="management-grid">
         {% include "management/fields.html" with fields=main_fields %}
     </div>
@@ -34,7 +35,7 @@
         {% include "management/fingerprint_target.html" %}
     {% endif %}
     {% if employee_form %}
-        <p>Terminal settings are saved locally. The role and verification mode must be configured on the terminal.</p>
+        <p class="muted-copy">User Role and Verification Mode are saved here. Configure them on the terminal if needed.</p>
         <details class="management-section" {% if form.errors %}open{% endif %}>
             <summary>Additional details</summary>
             {% for label, fields in sections %}
@@ -51,7 +52,7 @@
     {% endfor %}
     {% endif %}
     <div class="management-actions">
-        <button type="submit" class="btn btn-secondary">Save</button>
+        <button type="submit" class="btn {% if can_capture %}btn-secondary{% else %}btn-success{% endif %}">Save</button>
         {% if can_capture %}
             <button type="submit" name="action" value="save_enroll" class="btn btn-success" disabled>Save and enroll fingerprint</button>
         {% endif %}
@@ -60,6 +61,6 @@
 {% if employee_form %}
     {% load static %}
     <script src="{% static 'js/employee-assignments.js' %}"></script>
-    {% if can_capture %}<script src="{% static 'js/fingerprint-target.js' %}?v=2"></script>{% endif %}
+    {% if can_capture %}<script src="{% static 'js/fingerprint-target.js' %}?v=3"></script>{% endif %}
 {% endif %}
 {% endblock %}

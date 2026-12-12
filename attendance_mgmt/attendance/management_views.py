@@ -1,6 +1,8 @@
 from collections import defaultdict
+from urllib.parse import urlencode, urlsplit
 from uuid import UUID, uuid4
 
+from django.contrib import messages
 from django.contrib.auth.decorators import login_required, permission_required
 from django.core import signing
 from django.core.exceptions import PermissionDenied, ValidationError
@@ -11,6 +13,7 @@ from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 from django.views.debug import SafeExceptionReporterFilter
@@ -102,7 +105,7 @@ def save_capture_mapping(request, employee, device, pin, capture_id):
 
 @sensitive_variables("form")
 def edit_record(request, form_class, title, return_url, *, instance=None, initial=None,
-                sections=None, collapse_details=False, template_name="management/record_form.html",
+                sections=None, collapse_details=False, template_name="management/record_form.html", cancel_url=None,
                 **form_options):
     employee_form = form_class is EmployeeForm
     can_capture = employee_form and request.user.has_perms((
@@ -166,6 +169,7 @@ def edit_record(request, form_class, title, return_url, *, instance=None, initia
         "form": form, "main_fields": main, "sections": expandable,
         "record": instance if hasattr(instance, "created_at") else None, "title": title,
         "return_url": return_url(instance) if callable(return_url) else return_url,
+        "cancel_url": cancel_url,
         "employee_form": employee_form,
         "capture_picker": capture_picker, "can_capture": can_capture,
         "fingerprint_form_token": signing.dumps(
@@ -245,6 +249,11 @@ def tree_url(department):
     return f"{url}?department={department.pk}" if department else url
 
 
+def branch_tree_url(branch_id):
+    url = reverse("departments")
+    return f"{url}?branch={branch_id}" if branch_id else url
+
+
 @management_access("view_department")
 @require_http_methods(["GET"])
 def departments(request):
@@ -256,6 +265,8 @@ def departments(request):
         grouped[item.branch_id if item.branch_id in branch_ids else None].append(item)
     selected = next((item for item in items if str(item.pk) == request.GET.get("department")), None)
     selected_branch = next((branch for branch in branch_list if str(branch.pk) == request.GET.get("branch")), None)
+    if selected:
+        selected_branch = next((branch for branch in branch_list if branch.pk == selected.branch_id), None)
     groups = [
         {"branch": branch, "nodes": department_tree(grouped[branch.pk], selected),
          "open": branch == selected_branch or (selected is not None and selected.branch_id == branch.pk)}
@@ -266,6 +277,7 @@ def departments(request):
                        "open": selected is not None and selected.branch_id not in branch_ids})
     return render(request, "management/departments.html", {
         "groups": groups, "selected": selected, "selected_branch": selected_branch,
+        "selected_path": department_path(selected),
     })
 
 
@@ -276,6 +288,7 @@ def add_department(request, parent_pk=None, branch_pk=None):
     branch = get_object_or_404(Branch, pk=branch_pk) if branch_pk is not None else None
     return edit_record(request, DepartmentForm, "Add Subdepartment" if parent else "Add Department",
                        tree_url(parent) if parent else tree_url, collapse_details=True,
+                       cancel_url=tree_url(parent) if parent else branch_tree_url(branch_pk),
                        scoped=parent is not None or branch is not None,
                        fixed_parent=parent_pk, fixed_branch=parent.branch_id if parent else branch_pk,
                        can_view_employees=request.user.has_perm("attendance.view_employee"))
@@ -328,6 +341,21 @@ def employee_url(record):
     return reverse("employee_details", args=[record.pk]) if record else reverse("employees")
 
 
+def employee_list_url(request):
+    url = reverse("employees")
+    candidate = request.GET.get("return_to", "")
+    if (candidate.startswith(url) and url_has_allowed_host_and_scheme(candidate, allowed_hosts=set())
+            and urlsplit(candidate).path == url):
+        return candidate
+    return url
+
+
+def employee_details_url(request, record):
+    target = employee_url(record)
+    origin = employee_list_url(request)
+    return f"{target}?{urlencode({'return_to': origin})}" if origin != reverse("employees") else target
+
+
 @management_access("view_employee", "add_employee")
 @require_http_methods(["GET", "POST"])
 @sensitive_post_parameters("password")
@@ -346,7 +374,8 @@ def add_employee(request, department_pk=None):
 @require_http_methods(["GET", "POST"])
 @sensitive_post_parameters("password")
 def edit_employee(request, pk):
-    return edit_record(request, EmployeeForm, "Edit employee", employee_url, sections=EMPLOYEE_SECTIONS,
+    return edit_record(request, EmployeeForm, "Edit employee", lambda record: employee_details_url(request, record),
+                       sections=EMPLOYEE_SECTIONS,
                        instance=get_object_or_404(Employee, pk=pk), user=request.user)
 
 
@@ -378,6 +407,7 @@ def employee_details(request, pk):
         .select_related("enrollment__device").order_by("-created_at")
         if can_view_enrollment and request.user.has_perm("attendance.enroll_fingerprint") else (),
         "department_path": department_path(employee.department) if employee.department_id is not None else None,
+        "employee_list_url": employee_list_url(request),
     })
 
 
@@ -385,7 +415,7 @@ def employee_details(request, pk):
 @require_http_methods(["GET", "POST"])
 def add_enrollment(request, pk):
     employee = get_object_or_404(Employee.objects.select_related("branch"), pk=pk)
-    return edit_record(request, DeviceEnrollmentForm, f"Link terminal for {employee}", employee_url(employee),
+    return edit_record(request, DeviceEnrollmentForm, f"Link terminal for {employee}", employee_details_url(request, employee),
                        instance=DeviceEnrollment(employee=employee), user=request.user,
                        template_name="management/link_terminal.html")
 
@@ -396,7 +426,78 @@ def edit_enrollment(request, pk, enrollment_pk):
     assignment = get_object_or_404(DeviceEnrollment.objects.select_related("employee"),
                                    pk=enrollment_pk, employee_id=pk)
     return edit_record(request, DeviceEnrollmentForm, f"Edit terminal PIN for {assignment.employee}",
-                       employee_url(assignment.employee), instance=assignment, user=request.user)
+                       employee_details_url(request, assignment.employee), instance=assignment, user=request.user)
+
+
+def deletion_dependencies(record):
+    if isinstance(record, Branch):
+        checks = ((Department.objects.filter(branch=record), "Departments use this branch."),
+                  (Employee.objects.filter(branch=record), "Employees use this branch."),
+                  (Device.objects.filter(branch=record), "Devices use this branch."))
+    elif isinstance(record, Department):
+        checks = ((record.children.all(), "This department has subdepartments."),
+                  (Employee.objects.filter(department=record), "Employees belong to this department."))
+    elif isinstance(record, Employee):
+        checks = ((record.reports.all(), "This employee manages other employees."),
+                  (record.headed_departments.all(), "This employee is a department head."),
+                  (record.alternate_headed_departments.all(), "This employee is an alternate department head."),
+                  (record.enrollments.all(), "This employee has device assignments. Review them first."))
+    elif isinstance(record, Device):
+        checks = ((record.enrollments.all(), "Employees are assigned to this device."),
+                  (record.auto_fetch_logs.all(), "This device has attendance fetch history."),
+                  (Device.objects.filter(pk=record.pk, auto_fetch_status__isnull=False), "This device has a saved fetch status."))
+    else:
+        checks = ((record.fingerprints.all(), "This assignment has saved fingerprints."),
+                  (record.captures.all(), "This assignment has fingerprint capture history."))
+    return [reason for related, reason in checks if related.exists()]
+
+
+@never_cache
+@login_required(login_url="/admin/login/")
+@require_http_methods(["GET", "POST"])
+def delete_record(request, pk, model, enrollment_pk=None):
+    name = model._meta.model_name
+    permissions = (f"attendance.view_{name}", f"attendance.delete_{name}")
+    if model is DeviceEnrollment:
+        permissions += ("attendance.view_employee",)
+    if not request.user.has_perms(permissions) or (model is Device and not request.user.is_staff):
+        raise PermissionDenied
+    records = model.objects.all()
+    if model is DeviceEnrollment:
+        record = get_object_or_404(records.select_related("device", "employee"), pk=enrollment_pk, employee_id=pk)
+        label = f"{record.employee} · {record.device}"
+        cancel_url = success_url = employee_details_url(request, record.employee)
+        action = "Remove device assignment"
+        consequence = "This removes the local link and its terminal PIN. The employee and device records stay available."
+    else:
+        record = get_object_or_404(records, pk=pk)
+        label = str(record)
+        action = f"Delete {name}"
+        consequence = f"This permanently deletes the local {name} record."
+        if model is Employee:
+            consequence += " Any local terminal profile for this employee is also removed."
+            cancel_url, success_url = employee_details_url(request, record), employee_list_url(request)
+        elif model is Department:
+            cancel_url = tree_url(record)
+            success_url = tree_url(record.parent_department) if record.parent_department_id else branch_tree_url(record.branch_id)
+        else:
+            cancel_url = success_url = reverse("branches") if model is Branch else "/"
+
+    blocked = deletion_dependencies(record)
+    if request.method == "POST":
+        try:
+            with transaction.atomic():
+                blocked = deletion_dependencies(record)
+                if not blocked:
+                    record.delete()
+        except DatabaseError:
+            blocked = ["The record or its dependencies changed. Review the record and try again."]
+        if not blocked:
+            messages.success(request, f"{label} was removed from the local database.")
+            return redirect(success_url)
+    return render(request, "management/confirm_delete.html", {
+        "label": label, "action": action, "consequence": consequence, "blocked": blocked, "cancel_url": cancel_url,
+    }, status=409 if blocked and request.method == "POST" else 200)
 
 
 @management_access("view_device", "view_employee", "view_deviceenrollment")

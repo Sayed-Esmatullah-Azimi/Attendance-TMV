@@ -136,6 +136,103 @@
 
 .department-tree a[aria-current="true"] {
     background: var(--surface-soft, Canvas);
-    outline: 2px solid currentColor;
+    box-shadow: inset .2rem 0 currentColor;
     font-weight: 700;
+}
+
+.skip-link {
+    position: fixed;
+    inset: .5rem auto auto .5rem;
+    z-index: 100;
+    translate: 0 -200%;
+    padding: .6rem 1rem;
+    color: CanvasText;
+    background: Canvas;
+}
+
+.skip-link:focus { translate: 0 0; }
+
+.app-shell :is(a, button, input, select, textarea, summary):focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 3px;
+}
+
+.nav-group-label {
+    display: block;
+    margin: .85rem .65rem .15rem;
+    font-size: .76rem;
+    font-weight: 700;
+    letter-spacing: .025em;
+}
+
+.side-nav .nav-group-label { color: inherit; }
+.mobile-nav .nav-group-label { margin-block-start: .45rem; }
+.mobile-nav nav a.is-active { font-weight: 750; text-decoration: underline; }
+
+.management-panel h3,
+.form-heading { margin: 0; font-size: 1rem; font-weight: 750; }
+
+.management-section { display: grid; gap: .55rem; }
+.management-section[open] { display: block; }
+.management-section[open] h3 { margin-block: .9rem .45rem; }
+.management-section p { margin: 0; }
+.required-mark, .muted-copy { color: var(--muted, inherit); }
+.required-mark { font-size: .72rem; font-weight: 500; }
+.record-metadata { font-size: .85rem; }
+.record-metadata summary { cursor: pointer; }
+.list-filters { gap: .65rem; }
+.management-table thead { background: var(--surface-soft, Canvas); }
+.management-table td { vertical-align: top; }
+.management-table tbody tr:focus-within { background: var(--surface-soft, Canvas); }
+.management-table td:first-child a { font-weight: 650; }
+.row-actions { display: flex; align-items: baseline; flex-wrap: wrap; gap: .35rem .8rem; }
+.row-actions a, .row-danger { text-decoration: underline; text-underline-offset: .2em; }
+.row-danger { color: var(--danger-dark, #a32622); }
+.confirm-panel { max-width: 44rem; }
+.management-notice, .workspace-messages {
+    border-inline-start: .25rem solid currentColor;
+    background: var(--surface-soft, Canvas);
+    padding: .65rem 1rem;
+}
+
+.workspace-messages { list-style: none; margin-block-end: 1rem; }
+.terminal-status:empty { display: none; }
+.terminal-status [data-terminal-status] { font-weight: 700; }
+.department-selection {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: .75rem 1rem;
+    border-block-end: 1px solid var(--border);
+    padding-block-end: .85rem;
+}
+
+.assignment-confirmation { margin-block-start: .65rem; }
+.management-panel :is(#id_add_devices, #id_remove_devices) label,
+.assignment-confirmation {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: .35rem .65rem;
+    min-height: 2rem;
+}
+
+.management-panel input[type="checkbox"] {
+    width: 1.1rem;
+    height: 1.1rem;
+    min-width: 1.1rem;
+    min-height: 1.1rem;
+    padding: 0;
+    margin: 0;
+    vertical-align: middle;
+}
+
+.terminal-status:has([data-terminal-status]:empty) { display: none; }
+.department-tree a[aria-current="true"] { padding-inline-start: .7rem; }
+.department-tree details, .department-tree ul { padding-inline-start: clamp(.45rem, 2vw, 1rem); }
+
+@media (max-width: 42rem) {
+    .management-actions { gap: .5rem .75rem; }
+    .management-panel { padding: .85rem; }
 }

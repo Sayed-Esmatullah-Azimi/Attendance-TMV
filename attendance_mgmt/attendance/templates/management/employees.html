@@ -8,7 +8,7 @@
         {% if perms.attendance.add_employee %}<a class="btn btn-success" href="{% url 'add_employee' %}">Add Employee</a>{% endif %}
     </div>
 </div>
-<form method="get" class="panel-card management-panel">
+<form method="get" class="panel-card management-panel list-filters" aria-label="Filter employees">
     <div class="management-grid">
         <div class="management-field"><label for="employee-search">Search</label><input type="search" id="employee-search" name="q" value="{{ q }}" placeholder="Name or position"></div>
         <div class="management-field">
@@ -37,14 +37,14 @@
     </div>
     <div class="management-actions"><button type="submit" class="btn">Filter</button><a href="{% url 'employees' %}">Clear filters</a></div>
 </form>
-<div class="section-card table-wrap">
+<div class="section-card table-wrap" role="region" aria-label="Employees table" tabindex="0">
 <table class="management-table">
-    <thead><tr><th scope="col">Employee ID</th><th scope="col">Name</th><th scope="col">Branch</th><th scope="col">Department</th>{% if can_view_assignments %}<th scope="col">Assigned devices</th>{% endif %}<th scope="col">Position</th><th scope="col">Employment status</th></tr></thead>
+    <thead><tr><th scope="col">Employee ID</th><th scope="col">Name</th><th scope="col">Branch</th><th scope="col">Department</th>{% if can_view_assignments %}<th scope="col">Assigned devices</th>{% endif %}<th scope="col">Position</th><th scope="col">Employment status</th>{% if perms.attendance.change_employee or perms.attendance.delete_employee %}<th scope="col">Actions</th>{% endif %}</tr></thead>
     <tbody>
         {% for employee in page %}
         <tr>
             <td>{{ employee.pk }}</td>
-            <td><a href="{% url 'employee_details' employee.pk %}">{{ employee }}</a></td>
+            <td><a href="{% url 'employee_details' employee.pk %}?return_to={{ request.get_full_path|urlencode:'' }}">{{ employee }}</a></td>
             <td>{{ employee.branch|default_if_none:"Not assigned" }}</td><td>{{ employee.department|default_if_none:"Not assigned" }}</td>
             {% if can_view_assignments %}
                 <td>
@@ -55,8 +55,14 @@
                 </td>
             {% endif %}
             <td>{{ employee.position|default:"—" }}</td><td>{{ employee.employment_status|default:"—" }}</td>
+            {% if perms.attendance.change_employee or perms.attendance.delete_employee %}
+                <td><div class="row-actions">
+                    {% if perms.attendance.change_employee %}<a href="{% url 'edit_employee' employee.pk %}?return_to={{ request.get_full_path|urlencode:'' }}">Edit employee</a>{% endif %}
+                    {% if perms.attendance.delete_employee %}<a class="row-danger" href="{% url 'delete_employee' employee.pk %}?return_to={{ request.get_full_path|urlencode:'' }}">Delete employee</a>{% endif %}
+                </div></td>
+            {% endif %}
         </tr>
-        {% empty %}<tr><td colspan="{% if can_view_assignments %}7{% else %}6{% endif %}">No employees match your filters.</td></tr>{% endfor %}
+        {% empty %}<tr><td colspan="{% if perms.attendance.change_employee or perms.attendance.delete_employee %}{% if can_view_assignments %}8{% else %}7{% endif %}{% elif can_view_assignments %}7{% else %}6{% endif %}">No employees match your filters.</td></tr>{% endfor %}
     </tbody>
 </table>
 </div>

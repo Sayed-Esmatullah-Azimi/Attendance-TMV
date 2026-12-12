@@ -9,7 +9,7 @@
 <dialog class="fingerprint-dialog" id="capture-dialog" open aria-labelledby="capture-title"
         data-employee-url="{{ employee_url }}" data-state="{{ run.state }}"
         data-mapping-ready="{{ mapping_ready|yesno:'true,false' }}"
-        data-remote-capture="{{ remote_capture|yesno:'true,false' }}">
+        data-remote-enrollment-enabled="{{ capture_status.remote_enrollment_enabled|yesno:'true,false' }}">
     <form method="post" id="fingerprint-capture" action="{% url 'fingerprint_capture' run.pk %}">
         {% csrf_token %}
         <header class="fingerprint-titlebar">
@@ -26,7 +26,7 @@
                 </div>
                 <div class="fingerprint-feedback" aria-live="polite">
                     <strong data-capture-state>{{ capture_label }}</strong>
-                    <p data-capture-message>{% if setup_required and selected_finger %}Configure the selected finger before starting.{% elif capture_message %}{{ capture_message }}{% elif mapping_ready %}Ready to start.{% endif %}</p>
+                    <p data-capture-message>{% if capture_status.busy or capture_message %}{{ capture_message }}{% elif setup_required and selected_finger %}This finger has no configured slot.{% elif mapping_ready %}Selected finger is ready.{% else %}Select a finger on either hand to continue.{% endif %}</p>
                     <div class="fingerprint-progress" role="progressbar" aria-label="Fingerprint capture progress" aria-valuemin="0" aria-valuemax="1" aria-valuenow="{% if run.state == 'saved' %}1{% else %}0{% endif %}"><span></span></div>
                     <div class="fingerprint-capture-actions">
                         <button name="action" value="start" type="submit" disabled>Start</button>
@@ -37,6 +37,7 @@
             </div>
             <input id="capture-finger" type="hidden" name="finger" value="{{ selected_finger }}"
                    data-locked="{{ run.finger|yesno:'true,false' }}">
+            <p class="fingerprint-selection" data-selected-finger>Selected finger: choose on either hand</p>
             <div class="fingerprint-controls">
                 <div class="fingerprint-hands" role="radiogroup" aria-label="Choose a finger">
                     {% include "management/fingerprint_hand.html" with side="left" initial="L" %}
@@ -54,13 +55,11 @@
                     <a data-blocker-link href="{{ capture_status.blocker.url|default:'#' }}" target="_blank" rel="noopener">Open blocking attempt</a>
                     <span data-blocker-description>{{ capture_status.blocker.description }}</span>
                 </p>
-                {% if not remote_capture %}
-                    <p>Remote enrollment is disabled for Django Device.pk {{ run.enrollment.device_id }}. Add it to ATTENDANCE_K50_REMOTE_CAPTURE_DEVICES and restart Django.</p>
-                {% endif %}
-                <p>{{ mapping_message }}</p>
+                <p data-remote-enrollment-note{% if capture_status.remote_enrollment_enabled %} hidden{% endif %}>{{ remote_enrollment_disabled_message }}</p>
+                <p data-mapping-mode>{{ capture_status.mapping_mode }} configuration</p>
                 <p data-slot-help{% if not setup_required %} hidden{% endif %}>
-                    {% if setup_url %}<a href="{{ setup_url }}" data-slot-setup>Finger-slot configuration</a>
-                    {% else %}Ask a device administrator to configure the selected finger on this terminal.{% endif %}
+                    {% if setup_url %}<a href="{{ setup_url }}" data-slot-setup>Review finger-slot configuration</a> or select a configured finger.
+                    {% else %}Choose a configured finger or ask an administrator to set up its slot.{% endif %}
                 </p>
                 <ol data-manual-guide{% if run.state != "manual" %} hidden{% endif %}>
                     <li>At the selected K50, open <strong>User Management</strong>, find User ID {{ run.pin }}, and choose <strong>Edit → FP (Fingerprint)</strong>.</li>
@@ -85,5 +84,5 @@
     </form>
 </dialog>
 {{ capture_status|json_script:"fingerprint-status" }}
-<script defer src="{% static 'js/fingerprint-capture.js' %}?v=3"></script>
+<script defer src="{% static 'js/fingerprint-capture.js' %}?v=6"></script>
 {% endblock %}

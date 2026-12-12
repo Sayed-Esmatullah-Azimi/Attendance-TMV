@@ -1,6 +1,6 @@
 <section class="management-section">
     <h3>Assigned devices</h3>
-    <p>Assignments are saved locally. Terminal enrollment status is unverified.</p>
+    <p>Choose the terminals this employee is assigned to. You can assign more than one.</p>
     {% with outside=form.kept_outside_assignments %}
         {% if form.assignments %}
             <ul>
@@ -30,9 +30,13 @@
     {% if form.remove_devices %}
         <fieldset>
             <legend>{{ form.remove_devices.label }}</legend>
-            <p>Check only the devices whose local assignments and PINs you want to remove.</p>
+            <p>Select the devices to unlink. Saving removes their local assignments and PINs only.</p>
             {{ form.remove_devices.errors }}
             {{ form.remove_devices }}
+            <div class="assignment-confirmation">
+                {{ form.confirm_remove_devices }} {{ form.confirm_remove_devices.label_tag }}
+                {{ form.confirm_remove_devices.errors }}
+            </div>
         </fieldset>
     {% endif %}
 </section>

@@ -10,13 +10,13 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
 from django.db import IntegrityError, connection, transaction
 from django.db.migrations.executor import MigrationExecutor
-from django.test import TestCase, TransactionTestCase
+from django.test import Client, TestCase, TransactionTestCase
 from django.urls import reverse
 
 from .cms_import import NULL_MARKER, TABLES, apply_import, preview_import
 from .models import (
     APIUser, AutoFetchDeviceStatus, Branch, CMSImportBaseline, Department, Device,
-    DeviceEnrollment, Employee, TerminalProfile,
+    DeviceEnrollment, Employee, FingerprintCapture, FingerprintTemplate, TerminalProfile,
 )
 
 
@@ -264,6 +264,71 @@ class ManagementPageTests(TestCase):
         self.assertEqual(self.client.post(reverse("add_enrollment", args=[employee.pk])).status_code, 403)
         self.assertNotContains(self.client.get(reverse("employee_details", args=[employee.pk])),
                                "Assigned devices")
+
+    def test_task_navigation_uses_existing_routes_and_role_permissions(self):
+        self.client.force_login(self.admin)
+        workspace = self.client.get("/")
+        self.assertContains(workspace, reverse("delete_device", args=[self.device.pk]))
+        self.assertNotContains(workspace, reverse("cms_import"))
+        admin = self.client.get(reverse("admin:index"))
+        for route in ("auth_user", "auth_group", "attendance_apiuser", "attendance_localip",
+                      "attendance_device", "attendance_autofetchschedule", "attendance_autofetchlog",
+                      "attendance_autofetchdevicelog", "attendance_autofetchdevicestatus"):
+            self.assertContains(admin, reverse(f"admin:{route}_changelist"))
+        self.assertContains(admin, reverse("cms_import"))
+        self.reader.user_permissions.add(Permission.objects.get(codename="import_cms"))
+        self.client.force_login(self.reader)
+        workspace = self.client.get("/")
+        self.assertContains(workspace, reverse("cms_import"))
+        self.assertNotContains(workspace, reverse("admin:index"))
+        self.assertEqual(self.client.get(reverse("cms_import")).status_code, 200)
+
+    def test_delete_confirmation_uses_post_permissions_and_csrf(self):
+        employee = Employee.objects.create(first_name="Delete fixture")
+        url = reverse("delete_employee", args=[employee.pk])
+        self.client.force_login(self.reader)
+        self.assertNotContains(self.client.get(reverse("employees")), "Delete employee")
+        self.assertEqual(self.client.get(url).status_code, 403)
+        self.assertEqual(self.client.post(url).status_code, 403)
+        secure_client = Client(enforce_csrf_checks=True)
+        secure_client.force_login(self.admin)
+        self.assertContains(secure_client.get(url), "Delete fixture")
+        self.assertTrue(Employee.objects.filter(pk=employee.pk).exists())
+        self.assertEqual(secure_client.post(url).status_code, 403)
+        secure_client.post(url, {"csrfmiddlewaretoken": secure_client.cookies["csrftoken"].value})
+        self.assertFalse(Employee.objects.filter(pk=employee.pk).exists())
+
+    def test_delete_rechecks_dependencies_and_preserves_capture_history(self):
+        branch = Branch.objects.create(branch_name="Protected branch", type="school")
+        department = Department.objects.create(department_name="Protected department", branch=branch)
+        employee = Employee.objects.create(first_name="Protected employee", branch=branch, department=department)
+        assignment = DeviceEnrollment.objects.create(employee=employee, device=self.device, user_id="345")
+        self.client.force_login(self.admin)
+        assignment_url = reverse("remove_enrollment", args=[employee.pk, assignment.pk])
+        self.assertContains(self.client.get(assignment_url), "Remove device assignment")
+        capture = FingerprintCapture.objects.create(enrollment=assignment, operator=self.admin, pin="345")
+        for url, reason in (
+            (assignment_url, "fingerprint capture history"),
+            (reverse("delete_branch", args=[branch.pk]), "Departments use this branch"),
+            (reverse("delete_department", args=[department.pk]), "Employees belong to this department"),
+            (reverse("delete_employee", args=[employee.pk]), "This employee has device assignments"),
+            (reverse("delete_device", args=[self.device.pk]), "Employees are assigned to this device"),
+        ):
+            with self.subTest(url=url):
+                self.assertContains(self.client.post(url), reason, status_code=409)
+        self.assertTrue(FingerprintCapture.objects.filter(pk=capture.pk).exists())
+        self.assertRedirects(self.client.get(reverse("admin:attendance_device_delete", args=[self.device.pk])),
+                             reverse("delete_device", args=[self.device.pk]))
+
+    def test_remove_assignment_keeps_employee_and_device(self):
+        employee = Employee.objects.create(first_name="Kept employee")
+        assignment = DeviceEnrollment.objects.create(employee=employee, device=self.device, user_id="346")
+        self.client.force_login(self.admin)
+        url = reverse("remove_enrollment", args=[employee.pk, assignment.pk])
+        self.assertRedirects(self.client.post(url), reverse("employee_details", args=[employee.pk]))
+        self.assertFalse(DeviceEnrollment.objects.filter(pk=assignment.pk).exists())
+        self.assertTrue(Employee.objects.filter(pk=employee.pk).exists())
+        self.assertTrue(Device.objects.filter(pk=self.device.pk).exists())
 
     def test_department_and_two_minimal_employees(self):
         self.client.force_login(self.admin)
@@ -527,7 +592,8 @@ class ManagementPageTests(TestCase):
         self.assertRedirects(result, detail_url)
         self.assertContains(self.client.get(detail_url), "Branch mismatch")
         self.assertEqual(employee.enrollments.get(pk=assignment.pk).user_id, "0012")
-        result = self.client.post(url, {**data, "branch": new.pk, "remove_devices": [old_device.pk]})
+        result = self.client.post(url, {**data, "branch": new.pk, "remove_devices": [old_device.pk],
+                                        "confirm_remove_devices": "on"})
         self.assertRedirects(result, detail_url)
         self.assertEqual(list(employee.enrollments.values_list("device_id", flat=True)), [new_device.pk])
 
@@ -785,7 +851,6 @@ class ManagementPageTests(TestCase):
 class DeviceBranchMigrationTests(TransactionTestCase):
     def test_migration_preserves_device_link_pin_and_fetch_history(self):
         previous = ("attendance", "0009_cms_personnel")
-        current = ("attendance", "0013_device_finger_slot_map")
         executor = MigrationExecutor(connection)
         executor.migrate([previous])
         old = executor.loader.project_state([previous]).apps
@@ -802,9 +867,49 @@ class DeviceBranchMigrationTests(TransactionTestCase):
                 records_fetched_count=4,
             )
         finally:
-            MigrationExecutor(connection).migrate([current])
+            executor = MigrationExecutor(connection)
+            executor.migrate(executor.loader.graph.leaf_nodes())
         updated = Device.objects.get(pk=device.pk)
         self.assertIsNone(updated.branch_id)
         self.assertEqual(updated.ip, device.ip)
         self.assertEqual(updated.enrollments.get().user_id, "0012")
         self.assertEqual(AutoFetchDeviceStatus.objects.get(pk=history.pk).records_fetched_count, 4)
+
+    def test_remote_enrollment_migration_enables_existing_devices_and_keeps_templates(self):
+        previous = ("attendance", "0013_device_finger_slot_map")
+        executor = MigrationExecutor(connection)
+        executor.migrate([previous])
+        old = executor.loader.project_state([previous]).apps
+        slots = {"right_index": 6}
+        ciphertext = b"existing encrypted template fixture"
+        try:
+            devices = old.get_model("attendance", "Device").objects
+            device = devices.create(name="Existing terminal", ip="192.0.2.24", password="0", finger_slot_map=slots)
+            second = devices.create(name="Second terminal", ip="192.0.2.25", password="0")
+            employee = old.get_model("attendance", "Employee").objects.create(first_name="Existing employee")
+            assignment = old.get_model("attendance", "DeviceEnrollment").objects.create(
+                device=device, employee=employee, user_id="0012", uid=2,
+            )
+            template = old.get_model("attendance", "FingerprintTemplate").objects.create(
+                enrollment=assignment, finger="right_index", slot=6, captured_at=datetime.now(timezone.utc),
+                ciphertext=ciphertext,
+            )
+            capture = old.get_model("attendance", "FingerprintCapture").objects.create(
+                enrollment=assignment, operator_id=get_user_model().objects.create_user(username="migration-operator").pk,
+                pin="0012", finger="right_index", slot=6, state="saved",
+            )
+        finally:
+            executor = MigrationExecutor(connection)
+            executor.migrate(executor.loader.graph.leaf_nodes())
+
+        self.assertEqual(dict(Device.objects.values_list("pk", "remote_enrollment_enabled")),
+                         {device.pk: True, second.pk: True})
+        self.assertEqual(Device.objects.get(pk=device.pk).finger_slot_map, slots)
+        self.assertFalse(Device.objects.get(pk=device.pk).use_global_finger_slots)
+        self.assertTrue(Device.objects.get(pk=second.pk).use_global_finger_slots)
+        saved = FingerprintTemplate.objects.get(pk=template.pk)
+        self.assertEqual(bytes(saved.ciphertext), ciphertext)
+        self.assertEqual((saved.enrollment_id, saved.enrollment.device_id), (assignment.pk, device.pk))
+        stored_capture = FingerprintCapture.objects.get(pk=capture.pk)
+        self.assertEqual((stored_capture.enrollment_id, stored_capture.slot, stored_capture.state),
+                         (assignment.pk, 6, "saved"))

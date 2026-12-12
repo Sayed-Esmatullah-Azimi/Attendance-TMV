@@ -1,49 +1,53 @@
 from urllib.parse import urlencode
 from uuid import UUID
 
-from django import forms
 from django.contrib import admin, messages
-from django.core.exceptions import PermissionDenied, ValidationError
+from django.core.exceptions import PermissionDenied
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import path, reverse
 from django.utils.decorators import method_decorator
 from django.views.decorators.http import require_http_methods
 
-from .fingerprint_slots import FINGERS, slot_mapping, validate_slots
+from .fingerprint_admin import GLOBAL_CONFIG_URL, GlobalFingerSlotAdmin
+from .fingerprint_slots import FINGERS, devices_with_slot_conflicts, global_slot_mapping, slot_mapping
+from .forms import DeviceAdminForm, FingerSlotForm
 from .models import (
     APIUser, AutoFetchDeviceLog, AutoFetchDeviceStatus, AutoFetchLog, AutoFetchSchedule,
-    Device, FingerprintCapture, LocalIP,
+    Device, FingerprintCapture, GlobalFingerSlotConfiguration, LocalIP,
 )
 # Register your models here.
 
 admin.site.register(APIUser)
 admin.site.register(LocalIP)
-
-
-class FingerSlotForm(forms.Form):
-    def __init__(self, *args, selected_finger="", **kwargs):
-        super().__init__(*args, **kwargs)
-        for key, label in FINGERS.items():
-            self.fields[key] = forms.TypedChoiceField(
-                label=label, choices=[("", "Not configured"), *((slot, slot) for slot in range(10))],
-                coerce=int, empty_value=None, required=key == selected_finger,
-            )
-
-    def clean(self):
-        values = {finger: slot for finger, slot in super().clean().items() if slot is not None}
-        if not self.errors:
-            mapping = validate_slots(values, "local")
-            if mapping.error:
-                raise ValidationError(mapping.error)
-        return values
+admin.site.register(GlobalFingerSlotConfiguration, GlobalFingerSlotAdmin)
 
 
 @admin.register(Device)
 class DeviceAdmin(admin.ModelAdmin):
     change_form_template = "admin/attendance/device/change_form.html"
-    fields = ("name", "ip", "password", "branch")
+    form = DeviceAdminForm
+    fields = (*DeviceAdminForm.Meta.fields, "confirm_slot_conflicts")
     list_display = ("name", "ip", "branch")
     list_filter = ("branch",)
+    actions = None
+
+    def render_change_form(self, request, context, add=False, change=False, form_url="", obj=None):
+        form = context["adminform"].form
+        use_global = (form["use_global_finger_slots"].value() if "use_global_finger_slots" in form.fields
+                      else obj.use_global_finger_slots)
+        context.update(global_slot_form=FingerSlotForm(initial=global_slot_mapping().slots), use_global_slots=use_global)
+        return super().render_change_form(request, context, add, change, form_url, obj)
+
+    def save_model(self, request, obj, form, change):
+        if not change:
+            return super().save_model(request, obj, form, change)
+        obj.save(update_fields=set(form.changed_data) - {"confirm_slot_conflicts"})
+
+    def delete_view(self, request, object_id, extra_context=None):
+        device = get_object_or_404(Device, pk=object_id)
+        if not self.has_delete_permission(request, device):
+            raise PermissionDenied
+        return redirect("delete_device", pk=device.pk)
 
     def get_urls(self):
         return [
@@ -54,7 +58,8 @@ class DeviceAdmin(admin.ModelAdmin):
     @method_decorator(require_http_methods(["GET", "POST"]))
     def finger_slots(self, request, device_id):
         device = get_object_or_404(Device, pk=device_id)
-        if not self.has_change_permission(request, device):
+        can_change = self.has_change_permission(request, device)
+        if not self.has_view_or_change_permission(request, device) or (request.method == "POST" and not can_change):
             raise PermissionDenied
         mapping = slot_mapping(device)
         return_url = reverse("admin:attendance_device_change", args=[device.pk])
@@ -71,18 +76,33 @@ class DeviceAdmin(admin.ModelAdmin):
             if finger in FINGERS:
                 selected_finger = finger
                 return_url += "?" + urlencode({"finger": finger})
-        form = FingerSlotForm(request.POST if request.method == "POST" else None, initial=mapping.slots,
-                              selected_finger=selected_finger)
-        if request.method == "POST" and form.is_valid():
-            device.finger_slot_map = form.cleaned_data
-            device.save(update_fields=["finger_slot_map"])
-            self.log_change(request, device, "Saved finger-slot configuration.")
-            self.message_user(request, "Finger-slot configuration saved.", messages.SUCCESS)
-            return redirect(return_url)
+        editable = can_change and not device.use_global_finger_slots
+        action = request.POST.get("action")
+        if request.method == "POST" and not editable:
+            raise PermissionDenied
+        initial = mapping.slots
+        if action == "load_global" and not device.finger_slot_map:
+            initial = global_slot_mapping().slots
+        form = FingerSlotForm(request.POST if action == "save" else None, initial=initial,
+                              selected_finger=selected_finger if editable else "")
+        conflicts = False
+        if action == "save" and form.is_valid():
+            conflicts = form.cleaned_data != mapping.slots and bool(devices_with_slot_conflicts([device], form.cleaned_data))
+            if conflicts and request.POST.get("confirm_conflicts") != "on":
+                form.add_error(None, "Review the fingerprint slot conflicts and confirm to save.")
+            elif Device.objects.filter(pk=device.pk, use_global_finger_slots=False).update(finger_slot_map=form.cleaned_data):
+                self.log_change(request, device, "Saved custom finger slots.")
+                self.message_user(request, "Custom finger-slot configuration saved.", messages.SUCCESS)
+                return redirect(return_url)
+            else:
+                self.message_user(request, "The device mode changed. Review the current configuration.", messages.WARNING)
+                return redirect(request.get_full_path())
         return render(request, "admin/attendance/device/finger_slots.html", {
             **self.admin_site.each_context(request), "opts": self.model._meta,
             "title": "Finger-slot configuration", "device": device, "form": form,
-            "mapping": mapping, "diagnostic": mapping.diagnostic(device), "return_url": return_url,
+            "mapping": mapping, "return_url": return_url, "editable": editable,
+            "can_change": can_change, "conflicts": conflicts,
+            "preview_global": action == "load_global" and bool(initial) and not device.finger_slot_map,
             "selected_finger_label": FINGERS.get(selected_finger, ""),
         })
 

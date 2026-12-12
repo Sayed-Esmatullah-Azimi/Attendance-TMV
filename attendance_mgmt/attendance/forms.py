@@ -1,10 +1,55 @@
 from django import forms
 from django.contrib.auth.hashers import make_password
+from django.core.exceptions import ValidationError
 from django.db.models import Q
 from django.views.decorators.debug import sensitive_variables
 
+from .fingerprint_slots import FINGERS, devices_with_slot_conflicts, global_slot_mapping, validate_slots
 from .fingerprint_targets import eligible_devices
 from .models import Branch, Department, Device, DeviceEnrollment, Employee, TerminalProfile
+
+
+class FingerSlotForm(forms.Form):
+    def __init__(self, *args, selected_finger="", **kwargs):
+        super().__init__(*args, **kwargs)
+        for key in FINGERS:
+            self.fields[key] = forms.TypedChoiceField(
+                label=key.split("_")[1].title(),
+                choices=[("", "Not configured"), *((slot, slot) for slot in range(10))],
+                coerce=int, empty_value=None, required=key == selected_finger,
+            )
+
+    @property
+    def hands(self):
+        return [(hand.title(), [self[key] for key in FINGERS if key.startswith(hand + "_")])
+                for hand in ("left", "right")]
+
+    def clean(self):
+        slots = {finger: slot for finger, slot in super().clean().items() if slot is not None}
+        if not self.errors:
+            mapping = validate_slots(slots, "verified configuration")
+            if mapping.error:
+                raise ValidationError(mapping.error)
+        return slots
+
+
+class DeviceAdminForm(forms.ModelForm):
+    confirm_slot_conflicts = forms.BooleanField(
+        label="I acknowledge the fingerprint slot conflicts", required=False,
+    )
+
+    class Meta:
+        model = Device
+        fields = ("name", "ip", "password", "branch", "remote_enrollment_enabled", "use_global_finger_slots")
+
+    def clean(self):
+        values = super().clean()
+        if self.instance.pk and "use_global_finger_slots" in self.changed_data and not values.get("confirm_slot_conflicts"):
+            mapping = (global_slot_mapping() if values["use_global_finger_slots"]
+                       else validate_slots(self.instance.finger_slot_map, "Custom"))
+            if devices_with_slot_conflicts([self.instance], mapping.slots):
+                self.add_error("confirm_slot_conflicts", "The selected mode conflicts with saved fingerprint slots. Existing fingerprints keep their original slots. Confirm to continue.")
+        return values
 
 
 EMPLOYEE_SECTIONS = {
@@ -134,6 +179,7 @@ class EmployeeForm(ManagementForm):
         queryset=Device.objects.none(), required=False, widget=forms.CheckboxSelectMultiple,
         label="Remove existing assignments",
     )
+    confirm_remove_devices = forms.BooleanField(required=False, label="Confirm removal of the selected device assignments")
     keep_outside_devices = forms.BooleanField(
         required=False, label="Keep the remaining assignments outside the selected branch",
     )
@@ -185,6 +231,7 @@ class EmployeeForm(ManagementForm):
             ).order_by("name", "pk")
         else:
             del self.fields["remove_devices"]
+            del self.fields["confirm_remove_devices"]
         if not self.assignments:
             del self.fields["keep_outside_devices"]
 
@@ -212,6 +259,13 @@ class EmployeeForm(ManagementForm):
 
         if any(device.branch_id != branch_id for device in values.get("add_devices", ())):
             self.add_error("add_devices", "Choose devices from the selected branch.")
+        if values.get("remove_devices"):
+            if not values.get("confirm_remove_devices"):
+                self.add_error("confirm_remove_devices", "Confirm removal before saving these assignments.")
+            if self.instance.enrollments.filter(device__in=values["remove_devices"]).filter(
+                Q(captures__isnull=False) | Q(fingerprints__isnull=False),
+            ).exists():
+                self.add_error("remove_devices", "Assignments with fingerprint or capture history cannot be removed.")
         user_id = values.get("user_id")
         if user_id and not user_id.strip():
             self.add_error("user_id", "Enter a valid User ID.")

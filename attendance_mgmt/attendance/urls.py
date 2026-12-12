@@ -1,5 +1,6 @@
 from django.urls import path
 from . import fingerprint_views, management_views, views
+from .models import Branch, Department, Device, DeviceEnrollment, Employee
 
 urlpatterns = [
     path("", views.index, name='index'),
@@ -7,10 +8,12 @@ urlpatterns = [
     path("connect/", views.connect, name="connect"),
     path("check-connection/", views.check_connection, name="check_connection"),
     path("devices/<int:pk>/employees/", management_views.device_employees, name="device_employees"),
+    path("devices/<int:pk>/delete/", management_views.delete_record, {"model": Device}, name="delete_device"),
     path("fetch-attendance/", views.fetch_attendance, name="fetch_attendance"),
     path("branches/", management_views.branches, name="branches"),
     path("branches/add/", management_views.add_branch, name="add_branch"),
     path("branches/<int:pk>/edit/", management_views.edit_branch, name="edit_branch"),
+    path("branches/<int:pk>/delete/", management_views.delete_record, {"model": Branch}, name="delete_branch"),
     path("departments/", management_views.departments, name="departments"),
     path("departments/add/", management_views.add_department, name="add_department"),
     path("departments/branch/<int:branch_pk>/add/", management_views.add_department, name="add_branch_department"),
@@ -18,13 +21,17 @@ urlpatterns = [
     path("departments/<int:department_pk>/employees/add/", management_views.add_employee,
          name="add_department_employee"),
     path("departments/<int:pk>/edit/", management_views.edit_department, name="edit_department"),
+    path("departments/<int:pk>/delete/", management_views.delete_record, {"model": Department}, name="delete_department"),
     path("employees/", management_views.employees, name="employees"),
     path("employees/add/", management_views.add_employee, name="add_employee"),
     path("employees/<int:pk>/", management_views.employee_details, name="employee_details"),
     path("employees/<int:pk>/edit/", management_views.edit_employee, name="edit_employee"),
+    path("employees/<int:pk>/delete/", management_views.delete_record, {"model": Employee}, name="delete_employee"),
     path("employees/<int:pk>/link-terminal/", management_views.add_enrollment, name="add_enrollment"),
     path("employees/<int:pk>/terminals/<int:enrollment_pk>/edit/",
          management_views.edit_enrollment, name="edit_enrollment"),
+    path("employees/<int:pk>/terminals/<int:enrollment_pk>/remove/", management_views.delete_record,
+         {"model": DeviceEnrollment}, name="remove_enrollment"),
     path("fingerprints/devices/", fingerprint_views.fingerprint_devices, name="fingerprint_devices"),
     path("fingerprints/devices/<int:device_pk>/connection/", fingerprint_views.fingerprint_connection,
          name="fingerprint_connection"),

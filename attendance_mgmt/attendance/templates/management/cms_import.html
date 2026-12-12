@@ -1,17 +1,21 @@
 {% extends "management/base.html" %}
 {% block title %}{{ title }} · AttendFlow{% endblock %}
 {% block content %}
-<div class="page-header"><h2 class="page-title">{{ title }}</h2></div>
+<div class="page-header">
+    <h2 class="page-title">{{ title }}</h2>
+    {% if user.is_staff and not table_label %}<a class="btn btn-secondary" href="{% url 'admin:index' %}">Back to administration</a>{% endif %}
+</div>
 <form method="post" action="{{ form_action }}" enctype="multipart/form-data" class="panel-card management-panel" id="cms-import-form">
     {% csrf_token %}
     <p>{% if table_label %}Choose the UTF-8 {{ table_label }} CSV export.{% else %}Choose all three UTF-8 CSV exports.{% endif %} Include column headers and use <code>{{ null_marker }}</code> for SQL NULL.</p>
     <div class="management-grid">
         {% include "management/fields.html" with fields=form.visible_fields %}
     </div>
-    <div><button class="btn btn-secondary" type="submit" name="action" value="preview">Preview import</button></div>
+    <div><button class="btn btn-success" type="submit" name="action" value="preview">Preview import</button></div>
     <div id="cms-import-report" aria-live="polite">
         {% include "management/import_report.html" %}
     </div>
+    {% if return_url and not plan.applied %}<div><a href="{{ return_url }}">Back to {{ table_label }}</a></div>{% endif %}
 </form>
 <script>
     const cmsForm = document.getElementById("cms-import-form");

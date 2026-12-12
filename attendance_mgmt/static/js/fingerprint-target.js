@@ -8,6 +8,7 @@
     const label = section.querySelector("[data-terminal-label]");
     const checked = section.querySelector("[data-terminal-checked]");
     const details = section.querySelector("[data-terminal-message]");
+    const slotMode = section.querySelector("[data-terminal-slot-mode]");
     const retry = section.querySelector("[data-terminal-retry]");
     const pickerState = section.querySelector("[data-picker-state]");
     const pickerRetry = section.querySelector("[data-picker-retry]");
@@ -32,6 +33,7 @@
         checked.textContent = "";
         checked.removeAttribute("datetime");
         details.textContent = "";
+        slotMode.textContent = "";
         label.textContent = "";
         retry.hidden = true;
     }
@@ -51,6 +53,7 @@
             checked.dateTime = result.checked_at;
             checked.textContent = new Date(result.checked_at).toLocaleString();
             details.textContent = result.message;
+            slotMode.textContent = `· ${result.mapping_mode} configuration`;
             retry.hidden = result.connected;
             enroll.disabled = !result.connected && !result.busy;
         } catch {

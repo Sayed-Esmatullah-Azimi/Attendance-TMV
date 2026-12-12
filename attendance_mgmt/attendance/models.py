@@ -21,6 +21,11 @@ class Device(models.Model):
     branch = models.ForeignKey("Branch", on_delete=models.PROTECT, null=True, blank=True,
                                related_name="devices")
     finger_slot_map = models.JSONField(default=dict, blank=True, editable=False)
+    use_global_finger_slots = models.BooleanField(default=True, verbose_name="Use Global Finger-slot Configuration")
+    remote_enrollment_enabled = models.BooleanField(
+        default=True,
+        verbose_name="Enable Remote Fingerprint Enrollment",
+    )
 
     def __str__(self):
         return self.name
@@ -28,6 +33,24 @@ class Device(models.Model):
     @property
     def assignment_label(self):
         return f"{self.name} ({self.branch if self.branch_id is not None else 'Branch not assigned'})"
+
+class GlobalFingerSlotConfiguration(models.Model):
+    id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)
+    slots = models.JSONField(default=dict, blank=True)
+
+    class Meta:
+        verbose_name = "Global finger-slot configuration"
+        verbose_name_plural = "Global finger-slot configuration"
+        constraints = [models.CheckConstraint(condition=models.Q(id=1), name="single_global_finger_slot_config")]
+
+    def clean(self):
+        from .fingerprint_slots import validate_slots
+
+        super().clean()
+        mapping = validate_slots(self.slots, "Global")
+        if mapping.error:
+            raise ValidationError({"slots": mapping.error})
+
 
 class APIUser(models.Model):
     username = models.CharField(max_length=255)

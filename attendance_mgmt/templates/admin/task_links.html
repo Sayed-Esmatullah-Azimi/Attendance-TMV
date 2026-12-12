@@ -1,0 +1,9 @@
+<a class="task-link" href="{{ admin_navigation.home }}"{% if admin_navigation.at_home %} aria-current="page"{% endif %}>Overview</a>
+{% for group in admin_navigation.groups %}
+    <div class="task-group">
+        <p class="task-group-label">{{ group.title }}</p>
+        {% for link in group.links %}
+            <a class="task-link" href="{{ link.url }}"{% if link.active %} aria-current="page"{% endif %}>{{ link.label }}</a>
+        {% endfor %}
+    </div>
+{% endfor %}

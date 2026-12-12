@@ -1,27 +1,44 @@
 {% extends "admin/base_site.html" %}
+{% load static %}
+{% block extrastyle %}{{ block.super }}<link rel="stylesheet" href="{% static 'css/finger-slots.css' %}">{% endblock %}
+{% block extrahead %}{{ block.super }}<script defer src="{% static 'js/finger-slots.js' %}"></script>{% endblock %}
 {% block content %}
-<div id="content-main">
+<div id="content-main" class="slot-settings">
     <h2>{{ device.name }}</h2>
-    <p>{{ diagnostic }}{% if mapping.error and mapping.source != "none" %} Source checked: {{ mapping.source }}.{% endif %}</p>
-    <p>Use the Django Device.pk shown above for configuration. The hardware Device ID, employee PIN and enrollment UID identify different things.</p>
-    <p>A saved device map takes precedence over the external file or environment variable. A valid external map is prefilled when no local map exists.</p>
-    <p>{% if selected_finger_label %}Configure <strong>{{ selected_finger_label }}</strong> to continue this registration. {% endif %}Leave any unverified fingers blank.</p>
-    <details>
-        <summary>Verify slot numbers on this terminal</summary>
-        <ol>
-            <li>Use a designated test enrollment and inspect its occupied slots before enrolling a finger.</li>
-            <li>Enroll one known finger on the physical terminal using a free slot. Keep all occupied slots intact.</li>
-            <li>Run the same inspection again with the same test PIN. Record the slot only if one new number appeared and none disappeared.</li>
-        </ol>
-        <p><code>py -3.12 manage.py fingerprint_slots --device-id {{ device.pk }} --user-id YOUR_TEST_PIN</code></p>
+    <dl class="slot-device-meta">
+        <div><dt>Branch</dt><dd>{{ device.branch|default_if_none:"Branch not assigned" }}</dd></div>
+        <div><dt>IP address</dt><dd>{{ device.ip }}</dd></div>
+        <div><dt>Configuration mode</dt><dd>{{ mapping.source }}</dd></div>
+        <div><dt>Configured fingers</dt><dd>{{ mapping.slots|length }} of 10</dd></div>
+    </dl>
+    {% if mapping.error %}<p class="slot-warning">{{ mapping.error }}</p>{% endif %}
+    {% if device.use_global_finger_slots %}
+        <p>This device uses the global finger-slot configuration.</p>
+        {% if perms.attendance.change_globalfingerslotconfiguration %}<p><a href="{% url 'admin:attendance_globalfingerslotconfiguration_changelist' %}">Manage Global Configuration</a></p>{% endif %}
+    {% endif %}
+    {% if editable %}
+        {% if selected_finger_label %}<p>Configure <strong>{{ selected_finger_label }}</strong> to continue this registration.</p>{% endif %}
+        {% if not device.finger_slot_map and not preview_global %}
+            <form method="post" class="slot-source">{% csrf_token %}<button class="button" name="action" value="load_global">Load from Global Configuration</button></form>
+        {% elif preview_global %}<p role="status">Previewing the global mapping. Save Changes to use it for this device.</p>{% endif %}
+        <form method="post" data-finger-slot-editor>
+            {% csrf_token %}
+            {% include "admin/attendance/finger_slot_fields.html" %}
+            <p class="slot-status" data-slot-count aria-live="polite"></p>
+            {% if conflicts %}
+                <p class="slot-warning">The proposed mapping conflicts with saved fingerprints on this device. Their original slots are preserved.</p>
+                <label class="slot-confirm"><input type="checkbox" name="confirm_conflicts"> I acknowledge the fingerprint slot conflicts.</label>
+            {% endif %}
+            <div class="submit-row"><button class="button default" name="action" value="save">Save Changes</button><a href="{{ return_url }}">Cancel</a></div>
+        </form>
+    {% else %}
+        {% include "admin/attendance/finger_slot_fields.html" with readonly=True %}
+        <p>{% if can_change %}<a href="{% url 'admin:attendance_device_change' device.pk %}">Edit device mode</a> · {% endif %}<a href="{{ return_url }}">Back</a></p>
+    {% endif %}
+    <details class="slot-details">
+        <summary>Help</summary>
+        <p>Django device ID {{ device.pk }}. Save slot numbers you have verified on a designated test profile.</p>
+        <p>Use <code>python manage.py fingerprint_slots --device-id {{ device.pk }} --user-id YOUR_TEST_PIN</code> to inspect occupied slots before and after a test enrollment.</p>
     </details>
-    <form method="post">
-        {% csrf_token %}
-        {{ form.as_p }}
-        <div class="submit-row">
-            <input type="submit" value="Save verified mapping" class="default">
-            <a href="{{ return_url }}">Back</a>
-        </div>
-    </form>
 </div>
 {% endblock %}
