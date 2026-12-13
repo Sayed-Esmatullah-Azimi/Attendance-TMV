@@ -1,0 +1,97 @@
+{% extends "management/base.html" %}
+{% load static %}
+{% block title %}Employee Transfer · AttendFlow{% endblock %}
+{% block style %}<link rel="stylesheet" href="{% static 'css/transfers.css' %}">{% endblock %}
+{% block content %}
+<div id="transfer" data-api="{% url 'transfer_api' %}" data-job="{{ job.pk }}" data-employee="{{ employee }}">
+    {% csrf_token %}
+    <header class="page-header">
+        <h2 class="page-title">Employee Transfer</h2>
+        {% if job %}<a class="btn btn-secondary" href="{% url 'employee_transfer' %}">Back to transfers</a>
+        {% elif history %}<a href="#history">Transfer History</a>{% endif %}
+    </header>
+    <p role="alert" id="problem" hidden></p>
+    {% if not job %}
+    {% for pending in unfinished %}
+        <p><a href="{% url 'transfer_details' pending.pk %}">Resume {{ pending.get_operation_display }} · {{ pending.source }} → {{ pending.destination }}</a></p>
+    {% endfor %}
+    <div id="setup">
+        <datalist id="terminals">
+            {% for device in devices %}<option value="{{ device.assignment_label }} · {{ device.ip }} · #{{ device.pk }}" data-id="{{ device.pk }}" data-ip="{{ device.ip }}" {% if source == device.pk|stringformat:"s" %}data-selected{% endif %}></option>{% endfor %}
+        </datalist>
+        <div class="management-grid">
+            {% for side in sides %}
+            <section class="panel-card management-panel management-field terminal">
+                <label for="{{ side }}">{{ side }} device</label>
+                <input type="search" id="{{ side }}" list="terminals" autocomplete="off" placeholder="Search name, branch or IP">
+                <div class="management-actions"><button class="btn btn-secondary">Connect</button><span role="status">Disconnected</span></div>
+                <div class="read-status" role="status"></div>
+                <details hidden><summary></summary><ul></ul></details>
+            </section>
+            {% endfor %}
+        </div>
+        {% if not devices %}<p>No manageable terminals. Check device permissions.</p>{% endif %}
+        <section id="roster" hidden>
+            <div class="management-grid">
+                <label class="management-field">Find employees<input type="search" id="search" placeholder="Name, employee ID or PIN"></label>
+                <label class="management-field">Branch<select id="branch"></select></label>
+                <label class="management-field">Department<select id="department"></select></label>
+            </div>
+            <div class="management-actions">
+                <button class="btn btn-secondary" id="all">Select all filtered</button>
+                <button class="btn btn-secondary" id="none">Deselect all</button>
+                <strong id="selected" role="status"></strong>
+            </div>
+            <div class="section-card table-wrap" tabindex="0">
+                <table class="management-table"><thead><tr id="columns"><th>Select</th></tr></thead><tbody id="people"></tbody></table>
+            </div>
+            <div class="management-actions">
+                <button id="previous" class="btn btn-secondary">Previous</button><span id="page"></span>
+                <button id="next" class="btn btn-secondary">Next</button>
+            </div>
+        </section>
+        <fieldset class="panel-card management-panel">
+            <legend>Operation</legend>
+            <label><input type="radio" name="operation" value="copy" checked {% if not perms.attendance.copy_employees %}disabled{% endif %}> Copy employees and keep them on the source device</label>
+            <label><input type="radio" name="operation" value="move" {% if not perms.attendance.move_employees %}disabled{% endif %}> Move employees and remove them from the source device after successful verification</label>
+            <button id="preview" class="btn" disabled>Preview transfer</button>
+        </fieldset>
+    </div>
+    {% endif %}
+    <section class="panel-card management-panel" id="review" hidden>
+        <h3 id="heading"></h3>
+        <p id="notice" hidden>Move removes each successfully verified employee from the source terminal, including already synchronized employees.</p>
+        <p id="counts" aria-live="polite"></p>
+        <progress id="progress" aria-label="Transfer progress"></progress>
+        <div class="management-actions">
+            <button id="confirm" class="btn"></button>
+            <button id="cancel" class="btn btn-secondary">Cancel</button>
+            <a id="permalink">Transfer details</a>
+        </div>
+        <div class="table-wrap" tabindex="0">
+            <table class="management-table"><thead><tr><th>Employee ID</th><th>PIN</th><th>Name</th><th>Status</th><th>Reason</th></tr></thead>
+            <tbody id="results"></tbody></table>
+        </div>
+    </section>
+    {% if history %}
+    <section id="history">
+        <h3>Transfer History</h3>
+        <div class="section-card table-wrap" tabindex="0">
+            <table class="management-table">
+                <thead><tr><th>Transfer ID</th><th>Source</th><th>Destination</th><th>Operation</th><th>Employees</th><th>Successful</th><th>Failed</th><th>Skipped</th><th>Initiated by</th><th>Started</th><th>Completed</th><th>Status</th></tr></thead>
+                <tbody>
+                {% for entry in history %}
+                    <tr><td><a href="{% url 'transfer_details' entry.pk %}">{{ entry.pk }}</a></td><td>{{ entry.source }}</td><td>{{ entry.destination }}</td><td>{{ entry.get_operation_display }}</td>
+                    <td>{{ entry.counts.total }}</td><td>{{ entry.counts.successful }}</td><td>{{ entry.counts.failed }}</td><td>{{ entry.counts.skipped }}</td>
+                    <td>{{ entry.operator }}</td><td>{{ entry.started }}</td><td>{{ entry.finished|default:"—" }}</td><td>{{ entry.status }}</td></tr>
+                {% empty %}<tr><td colspan="12">No transfers yet.</td></tr>{% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% if history.has_previous %}<a href="?page={{ history.previous_page_number }}#history">Previous</a>{% endif %}
+        {% if history.has_next %}<a href="?page={{ history.next_page_number }}#history">Next</a>{% endif %}
+    </section>
+    {% endif %}
+</div>
+<script src="{% static 'js/transfers.js' %}" defer></script>
+{% endblock %}

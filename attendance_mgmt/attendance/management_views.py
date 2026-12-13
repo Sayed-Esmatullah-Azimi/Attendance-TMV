@@ -402,7 +402,7 @@ def employee_details(request, pk):
             enrollment__employee=employee,
         ).exists(),
         "pending_captures": FingerprintCapture.objects.filter(
-            enrollment__employee=employee, operator=request.user,
+            enrollment__employee=employee, enrollment__active=True, operator=request.user,
         ).exclude(state__in=(FingerprintCapture.State.SAVED, FingerprintCapture.State.CANCELLED))
         .select_related("enrollment__device").order_by("-created_at")
         if can_view_enrollment and request.user.has_perm("attendance.enroll_fingerprint") else (),
@@ -443,7 +443,9 @@ def deletion_dependencies(record):
                   (record.alternate_headed_departments.all(), "This employee is an alternate department head."),
                   (record.enrollments.all(), "This employee has device assignments. Review them first."))
     elif isinstance(record, Device):
-        checks = ((record.enrollments.all(), "Employees are assigned to this device."),
+        checks = ((DeviceEnrollment.all_objects.filter(device=record), "Employees are assigned to this device or it has enrollment history."),
+                  (record.outgoing_transfers.filter(started__isnull=False), "This device has outgoing employee transfers."),
+                  (record.incoming_transfers.filter(started__isnull=False), "This device has incoming employee transfers."),
                   (record.auto_fetch_logs.all(), "This device has attendance fetch history."),
                   (Device.objects.filter(pk=record.pk, auto_fetch_status__isnull=False), "This device has a saved fetch status."))
     else:
@@ -504,7 +506,7 @@ def delete_record(request, pk, model, enrollment_pk=None):
 @require_http_methods(["GET"])
 def device_employees(request, pk):
     device = get_object_or_404(Device.objects.select_related("branch"), pk=pk)
-    assigned = Employee.objects.filter(enrollments__device=device).select_related(
+    assigned = Employee.objects.filter(enrollments__device=device, enrollments__active=True).select_related(
         "branch", "department",
     ).distinct()
     return render(request, "management/device_employees.html", {"device": device, "employees": assigned})

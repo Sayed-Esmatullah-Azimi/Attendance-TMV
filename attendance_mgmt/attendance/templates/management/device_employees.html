@@ -4,6 +4,7 @@
 <div class="page-header">
     <div><h2 class="page-title">{{ device.name }}</h2><p>{{ device.branch|default_if_none:"Branch not assigned" }}</p></div>
     <a href="/" class="btn btn-secondary">Back to Devices</a>
+    {% if perms.attendance.view_employeetransfer %}<a class="btn" href="{% url 'employee_transfer' %}?source={{ device.pk }}">Transfer</a>{% endif %}
 </div>
 <section class="panel-card management-panel">
     <h3>Assigned employees</h3>

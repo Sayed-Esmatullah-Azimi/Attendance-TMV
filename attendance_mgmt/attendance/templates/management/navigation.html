@@ -2,6 +2,7 @@
     <p class="task-group-label">Attendance</p>
     <a class="task-link" href="/" {% if request.path == '/' or request.path|slice:':9' == '/devices/' or request.path|slice:':18' == '/fetch-attendance/' %}aria-current="page"{% endif %}>Devices</a>
     <a class="task-link" href="/polls/" {% if request.path|slice:':7' == '/polls/' %}aria-current="page"{% endif %}>Attendance Logs</a>
+    {% if perms.attendance.view_employeetransfer %}<a class="task-link" href="{% url 'employee_transfer' %}" {% if request.path|slice:':11' == '/transfers/' %}aria-current="page"{% endif %}>Employee Transfer</a>{% endif %}
 </div>
 {% if perms.attendance.view_branch or perms.attendance.view_department or perms.attendance.view_employee or perms.attendance.import_cms and not user.is_staff %}
 <div class="task-group">

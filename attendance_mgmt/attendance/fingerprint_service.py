@@ -187,6 +187,8 @@ def capture_operation(run, action, finger="", replace=False, confirm_owner=False
     device = run.enrollment.device
     try:
         with exclusive_device(device.pk):
+            if not DeviceEnrollment.objects.filter(pk=run.enrollment_id).exists():
+                return "This enrollment is no longer active."
             if terminal_attempts(device.pk).exclude(pk=run.pk).exists():
                 return DEVICE_BUSY
             return _capture_operation(run, device, action, finger, replace, confirm_owner)

@@ -5,10 +5,10 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{% block title %}Attendance Management{% endblock %}</title>
-    <link rel="stylesheet" href="{% static 'vendor/sweetalert2/sweetalert2.min.css' %}">
     <link rel="stylesheet" href="{% static 'dist/output.css' %}">
     <link rel="stylesheet" href="{% static 'css/management.css' %}?v=2">
     <link rel="stylesheet" href="{% static 'css/task-navigation.css' %}">
+    {% include "includes/alerts.html" %}
     <script src="{% static 'js/navigation-drawer.js' %}" defer></script>
     {% block style %} {% endblock %}
 </head>
@@ -61,13 +61,12 @@
                     </div>
                 </dialog>
                 <main class="app-panel-body" id="main-content" tabindex="-1">
-                    {% if messages %}<ul class="workspace-messages" aria-live="polite">{% for message in messages %}<li>{{ message }}</li>{% endfor %}</ul>{% endif %}
+                    {% if messages %}<ul class="workspace-messages" aria-live="polite">{% for message in messages %}<li class="{{ message.tags }}">{{ message }}</li>{% endfor %}</ul>{% endif %}
                     {% block content %} {% endblock %}
                 </main>
             </section>
         </div>
     </div>
-    <script src="{% static 'vendor/sweetalert2/sweetalert2.all.min.js' %}"></script>
     <script>
         (() => {
             const storageKey = "attendflow-theme";
@@ -108,22 +107,6 @@
                 String(now.getMonth() + 1).padStart(2, "0"),
                 String(now.getDate()).padStart(2, "0"),
             ].join("-");
-            const toast = Swal.mixin({
-                toast: true,
-                position: "top-end",
-                showConfirmButton: false,
-                timer: 3600,
-                timerProgressBar: true,
-                customClass: {
-                    popup: "app-toast",
-                    title: "app-toast-title",
-                },
-            });
-
-            window.appNotify = (icon, title) => {
-                toast.fire({ icon, title });
-            };
-
             document.querySelectorAll('input[type="date"]:not([data-hr-date])').forEach((input) => {
                 if (!input.max || input.max > today) {
                     input.max = today;

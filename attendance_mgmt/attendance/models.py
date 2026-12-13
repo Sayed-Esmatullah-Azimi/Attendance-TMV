@@ -450,7 +450,15 @@ class TerminalProfile(models.Model):
     password_hash = models.CharField(max_length=255, blank=True, editable=False)
 
 
+class ActiveEnrollments(models.Manager):
+    def get_queryset(self):
+        return super().get_queryset().filter(active=True)
+
+
 class DeviceEnrollment(models.Model):
+    active = models.BooleanField(default=True, editable=False)
+    objects = ActiveEnrollments()
+    all_objects = models.Manager()
     device = models.ForeignKey(Device, on_delete=models.PROTECT, related_name="enrollments")
     employee = models.ForeignKey(Employee, on_delete=models.CASCADE, related_name="enrollments")
     user_id = models.CharField("terminal User ID / PIN", max_length=64, null=True, blank=True)
@@ -462,9 +470,11 @@ class DeviceEnrollment(models.Model):
     class Meta:
         ordering = ["device__name", "user_id"]
         constraints = [
-            models.UniqueConstraint(fields=["device", "user_id"], name="unique_terminal_user_id"),
-            models.UniqueConstraint(fields=["device", "uid"], name="unique_terminal_uid"),
-            models.UniqueConstraint(fields=["device", "employee"], condition=models.Q(user_id__isnull=True),
+            models.UniqueConstraint(fields=["device", "user_id"], condition=models.Q(active=True),
+                                    name="unique_terminal_user_id"),
+            models.UniqueConstraint(fields=["device", "uid"], condition=models.Q(active=True),
+                                    name="unique_terminal_uid"),
+            models.UniqueConstraint(fields=["device", "employee"], condition=models.Q(active=True, user_id__isnull=True),
                                     name="unique_device_assignment_without_pin"),
         ]
 
@@ -523,6 +533,58 @@ class FingerprintTemplate(models.Model):
     @property
     def finger_label(self):
         return self.finger.replace("_", " ").capitalize()
+
+
+def protect_transfer_history(collector, field, transfers, using):
+    if transfers.filter(started__isnull=False).exists():
+        models.PROTECT(collector, field, transfers, using)
+    models.CASCADE(collector, field, transfers, using)
+
+
+class EmployeeTransfer(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    source = models.ForeignKey(Device, on_delete=protect_transfer_history, related_name="outgoing_transfers")
+    destination = models.ForeignKey(Device, on_delete=protect_transfer_history, related_name="incoming_transfers")
+    operator = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=protect_transfer_history)
+    operation = models.CharField(max_length=4, choices=[("copy", "Copy"), ("move", "Move")])
+    identities = models.CharField(max_length=64)
+    status = models.CharField(max_length=32, default="Preview")
+    created = models.DateTimeField(auto_now_add=True)
+    started = models.DateTimeField(null=True)
+    finished = models.DateTimeField(null=True)
+
+    class Meta:
+        default_permissions = ("view",)
+        permissions = [
+            ("copy_employees", "Copy employees between terminals"),
+            ("move_employees", "Move employees between terminals"),
+            ("view_transfer_history", "View employee transfer history"),
+            ("retry_transfers", "Retry failed transfers"),
+            ("transfer_privileged", "Transfer privileged terminal accounts"),
+        ]
+
+
+class TransferItem(models.Model):
+    transfer = models.ForeignKey(EmployeeTransfer, on_delete=models.CASCADE, related_name="items")
+    enrollment_id = models.PositiveBigIntegerField()
+    employee_id = models.PositiveBigIntegerField()
+    name = models.CharField(max_length=201)
+    pin = models.CharField(max_length=64)
+    uid = models.PositiveIntegerField(null=True)
+    target_uid = models.PositiveIntegerField(null=True)
+    fingerprint_count = models.PositiveSmallIntegerField(default=0)
+    signature = models.CharField(max_length=64, blank=True)
+    status = models.CharField(max_length=48, default="Pending")
+    message = models.CharField(max_length=255, blank=True)
+    writing = models.BooleanField(default=False)
+    removing = models.BooleanField(default=False)
+
+    class Meta:
+        default_permissions = ()
+        ordering = ["pk"]
+        constraints = [
+            models.UniqueConstraint(fields=["transfer", "enrollment_id"], name="one_item_per_assignment"),
+        ]
 
 
 class CMSImportBaseline(models.Model):

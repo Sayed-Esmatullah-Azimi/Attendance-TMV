@@ -12,7 +12,7 @@
         <div><a class="btn btn-secondary" href="{{ cancel_url }}">Back</a></div>
     {% else %}
         <p>{{ consequence }} No data is removed from the physical terminal.</p>
-        <form method="post" class="management-actions">
+        <form method="post" class="management-actions" data-confirm-delete="{{ label }}" data-consequence="{{ consequence }}">
             {% csrf_token %}
             <button class="btn btn-danger" type="submit">{{ action }}</button>
             <a class="btn btn-secondary" href="{{ cancel_url }}">Cancel</a>

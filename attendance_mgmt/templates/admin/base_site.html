@@ -42,5 +42,7 @@
 {% endblock %}
 {% block extrahead %}
     {{ block.super }}
+    {% include "includes/alerts.html" %}
+    <script src="{% static 'js/admin-alerts.js' %}" defer></script>
     <script src="{% static 'js/navigation-drawer.js' %}" defer></script>
 {% endblock %}

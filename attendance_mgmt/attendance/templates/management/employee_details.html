@@ -5,6 +5,7 @@
     <h2 class="page-title">{{ employee }}</h2>
     <div class="management-actions">
         <a class="btn btn-secondary" href="{{ employee_list_url }}">Back to Employees</a>
+        {% if perms.attendance.view_employeetransfer %}<a class="btn" href="{% url 'employee_transfer' %}?employee={{ employee.pk }}">Transfer</a>{% endif %}
         {% if perms.attendance.change_employee %}<a class="btn btn-success" href="{% url 'edit_employee' employee.pk %}?return_to={{ employee_list_url|urlencode:'' }}">Edit Employee</a>{% endif %}
         {% if perms.attendance.delete_employee %}<a class="row-danger" href="{% url 'delete_employee' employee.pk %}?return_to={{ employee_list_url|urlencode:'' }}">Delete employee</a>{% endif %}
     </div>

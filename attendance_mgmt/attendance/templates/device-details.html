@@ -9,6 +9,7 @@
                 <p class="page-subtitle"><strong>{{ device.name }}</strong> · {{ device.branch|default_if_none:"Branch not assigned" }}</p>
             </div>
             <a class="btn btn-secondary" href="/">Back to Devices</a>
+            {% if perms.attendance.view_employeetransfer %}<a class="btn" href="{% url 'employee_transfer' %}?source={{ device.pk }}">Transfer</a>{% endif %}
         </div>
 
         <div id="confirmation-message" class="alert alert-success" role="status" aria-live="polite">
@@ -48,9 +49,11 @@
                     event.preventDefault();
                     const formData = new FormData(this);
                     const connectBtn = document.getElementById("connect-btn");
+                    if (connectBtn.disabled) return;
+                    connectBtn.disabled = true;
                     connectBtn.textContent = "Connecting...";
                     connectBtn.setAttribute("aria-busy", "true");
-                    window.appNotify("info", "Connecting to device...");
+                    const closeLoading = window.appAlerts.loading("Connecting to device…");
                     try {
                         const response = await fetch('http://'+'{{ localIP.local_IP }}'+':8000/connect/', {
                             method: 'POST',
@@ -70,7 +73,7 @@
                             document.getElementById("fetch-attendance").removeAttribute("disabled");
                             document.getElementById("device-icon").src = "{% static 'images/green.svg' %}";
                             window.appNotify("success", "Device connected successfully.");
-                        } else if(response.status === 500) {
+                        } else {
                             connectBtn.textContent = "Connect";
                             connectBtn.removeAttribute("aria-busy");
                             connectBtn.classList.remove("is-connected");
@@ -78,25 +81,29 @@
                             setTimeout(() => {
                                 document.getElementById("connectivity").style.display = "none";
                             }, 5000)
-                            window.appNotify("error", "Unable to connect to the device.");
+                            const failure = await response.json().catch(() => ({}));
+                            window.appNotify("error", failure.message || "Unable to connect to the device.");
                             console.log('Failed to connect. Please try again.');
                         }
                     } catch (error) {
-                        console.error('Error:', error);
                         connectBtn.textContent = "Connect";
                         connectBtn.removeAttribute("aria-busy");
                         connectBtn.classList.remove("is-connected");
                         window.appNotify("error", "Unable to connect to the device.");
+                    } finally {
+                        closeLoading();
+                        connectBtn.disabled = false;
                     }
                 });
 
                 document.getElementById("fetchAttendance").addEventListener('submit', async function(event){
                     event.preventDefault();
+                    if (document.getElementById("fetch-attendance").disabled) return;
                     document.getElementById("fetch-attendance").setAttribute("disabled", "true");
                     document.getElementById("fetch-attendance").setAttribute("aria-busy", "true");
                     document.getElementById("fetch").textContent = "Fetching Attendance...";
                     document.getElementById("loader").style.display = "block";
-                    window.appNotify("info", "Fetch process started.");
+                    let completed = false;
                     const formData = new FormData(this);
                     try {
                         const response = await fetch('http://'+'{{ localIP.local_IP }}'+':8000/fetch-attendance/', {
@@ -134,6 +141,7 @@
                                     }),
                                 });
                                 if(attendanceResponse.ok){
+                                    completed = true;
                                     document.getElementById("confirmation-message").style.display = "block";
                                     document.getElementById("loader").style.display = "none";
                                     document.getElementById("fetch-attendance").removeAttribute("aria-busy");
@@ -145,19 +153,25 @@
                                     document.getElementById("fetch-attendance").removeAttribute("aria-busy");
                                     window.appNotify("error", "Attendance fetch failed.");
                                 }
-                            } 
-                            // else {
-                            //     console.log('Failed to fetch attendance log. Please try again.');
-                            // }
+                            } else {
+                                window.appNotify("error", "CMS authentication failed. Please retry.");
+                            }
                         } else {
                             document.getElementById("fetch-attendance").removeAttribute("aria-busy");
-                            window.appNotify("error", "Attendance fetch failed.");
+                            const failure = await response.json().catch(() => ({}));
+                            window.appNotify("error", failure.message || "Attendance fetch failed.");
                             console.log('Failed to fetch attendance log. Please try again.');
                         }
                     } catch (error) {
-                        console.error('Error:', error);
                         document.getElementById("fetch-attendance").removeAttribute("aria-busy");
                         window.appNotify("error", "Attendance fetch failed.");
+                    } finally {
+                        if (!completed) {
+                            document.getElementById("loader").style.display = "none";
+                            document.getElementById("fetch-attendance").removeAttribute("aria-busy");
+                            document.getElementById("fetch-attendance").disabled = false;
+                            document.getElementById("fetch").textContent = "Fetch attendance and send to CMS";
+                        }
                     }
                 })
 

@@ -44,7 +44,8 @@
         {% for employee in page %}
         <tr>
             <td>{{ employee.pk }}</td>
-            <td><a href="{% url 'employee_details' employee.pk %}?return_to={{ request.get_full_path|urlencode:'' }}">{{ employee }}</a></td>
+            <td><a href="{% url 'employee_details' employee.pk %}?return_to={{ request.get_full_path|urlencode:'' }}">{{ employee }}</a>
+                {% if perms.attendance.view_employeetransfer %}<a class="btn btn-secondary btn-sm" href="{% url 'employee_transfer' %}?employee={{ employee.pk }}">Transfer</a>{% endif %}</td>
             <td>{{ employee.branch|default_if_none:"Not assigned" }}</td><td>{{ employee.department|default_if_none:"Not assigned" }}</td>
             {% if can_view_assignments %}
                 <td>

@@ -171,7 +171,6 @@
                 setConnectionStatus(row, "connected");
                 return true;
             } catch (error) {
-                console.error(error);
                 setConnectionStatus(row, "failed", error.message);
                 return false;
             }
@@ -239,7 +238,6 @@
                 setRowStatus(row, "success");
                 return true;
             } catch (error) {
-                console.error(error);
                 setRowStatus(row, "failed", error.message);
                 return false;
             }
@@ -253,7 +251,7 @@
                 const connected = await processConnectionRow(row);
                 window.appNotify(
                     connected ? "success" : "error",
-                    connected ? "Device connected successfully." : "Unable to connect to the device."
+                    connected ? "Device connected successfully." : row.querySelector("[data-connect-status]").title || "Unable to connect to the device."
                 );
                 this.disabled = false;
             });
@@ -272,7 +270,7 @@
                 const success = await processRow(row);
                 window.appNotify(
                     success ? "success" : "error",
-                    success ? "Attendance fetched successfully." : "Attendance fetch failed."
+                    success ? "Attendance fetched successfully." : row.querySelector("[data-status]").title || "Attendance fetch failed."
                 );
                 this.disabled = false;
             });
@@ -315,7 +313,7 @@
                 allConnectButton.disabled = false;
                 allConnectButton.removeAttribute("aria-busy");
                 allConnectButton.textContent = "Check all connections";
-                window.appNotify("info", `All devices processed. Connected: ${connectedCount}, Failed: ${failedCount}.`);
+                window.appNotify(failedCount ? "error" : "success", `All devices processed. Connected: ${connectedCount}, Failed: ${failedCount}.`);
             });
         }
 
@@ -362,7 +360,7 @@
                 fetchAllButton.disabled = false;
                 fetchAllButton.removeAttribute("aria-busy");
                     fetchAllButton.textContent = "Fetch attendance for all devices";
-                window.appNotify("info", `All devices processed. Success: ${successCount}, Failed: ${failedCount}.`);
+                window.appNotify(failedCount ? "error" : "success", `All devices processed. Success: ${successCount}, Failed: ${failedCount}.`);
             });
         }
     </script>
