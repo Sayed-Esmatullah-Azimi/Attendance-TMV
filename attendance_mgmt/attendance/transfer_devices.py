@@ -12,6 +12,7 @@ from .fingerprint_device import PyzkFingerprintAdapter, exclusive_device
 from .fingerprint_service import pin_key, terminal_attempts
 from .fingerprint_slots import slot_mapping
 from .models import DeviceEnrollment
+from .roles import Role, role_for
 
 
 class Conflict(Exception):
@@ -45,7 +46,7 @@ def locked(*devices):
 
 
 @contextmanager
-def connected(*devices, inspect_only=False):
+def connected(*devices, inspect_only=False, roster_only=False):
     with ExitStack() as stack:
         terminals = []
         for device in devices:
@@ -63,7 +64,7 @@ def connected(*devices, inspect_only=False):
             if any(previous.identity == terminal.identity for previous in terminals):
                 raise Conflict("Choose two different physical terminals.")
             stack.enter_context(exclusive_device(terminal.identity))
-            terminal.refresh(inspect_only=inspect_only)
+            terminal.refresh(inspect_only=inspect_only, roster_only=roster_only)
             terminals.append(terminal)
         yield terminals
 
@@ -72,19 +73,23 @@ def profile(user):
     return (user.user_id, user.name, user.privilege, user.card, user.password, user.group_id)
 
 
+def terminal_identity(connection):
+    serial = connection.get_serialnumber()
+    if not serial or not serial.strip().strip("0") or serial.strip().lower() in ("unknown", "none"):
+        raise Unsupported("Cannot verify the device serial number.")
+    return digest(serial.strip().upper())
+
+
 class Terminal:
     def __init__(self, device, adapter):
         self.device = device
         self.adapter = adapter
         self.connection = adapter.connection
-        serial = self.connection.get_serialnumber()
-        if not serial or not serial.strip().strip("0") or serial.strip().lower() in ("unknown", "none"):
-            raise Unsupported("Cannot verify the device serial number.")
-        self.identity = digest(serial.strip().upper())
+        self.identity = terminal_identity(self.connection)
         self.mapping = slot_mapping(device)
         self.version = None
 
-    def refresh(self, inspect_only=False):
+    def refresh(self, inspect_only=False, roster_only=False):
         connection = self.connection
         try:
             self.users = connection.get_users()
@@ -103,6 +108,11 @@ class Terminal:
         self.warnings = []
         self.blocked = {}
         self.read_error = ""
+        self.assignments = list(DeviceEnrollment.objects.filter(device=self.device).select_related(
+            "employee__branch", "employee__department", "employee__terminal_profile",
+        ))
+        if roster_only:
+            return
         try:
             fingers = connection.get_templates()
         except Exception:
@@ -115,9 +125,6 @@ class Terminal:
                 self.read_error = "Incomplete fingerprint directory. Reconnect before transferring."
         if self.read_error and not inspect_only:
             raise Incomplete(self.read_error)
-        self.assignments = list(DeviceEnrollment.objects.filter(device=self.device).select_related(
-            "employee__branch", "employee__department", "employee__terminal_profile",
-        ))
 
     def index_finger(self, finger):
         uid, slot = finger.uid, finger.fid
@@ -225,12 +232,14 @@ class Terminal:
             try:
                 user = self.owner(assignment)
                 status = "Registered"
+                if role_for(employee) == Role.INVALID:
+                    status = "Disabled in AttendFlow"
             except Conflict as error:
                 user = None
                 status = str(error)
             if user:
                 assigned.add(user.uid)
-            rows.append(self.row(user, status, assignment.pk if user else None, employee.pk,
+            rows.append(self.row(user, status, assignment.pk if user and role_for(employee) != Role.INVALID else None, employee.pk,
                                  assignment.user_id, str(employee), str(employee.branch or ""),
                                  str(employee.department or ""), local.get_verification_mode_display() if local else ""))
         for user in self.users:

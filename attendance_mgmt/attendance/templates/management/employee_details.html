@@ -1,67 +1,88 @@
 {% extends "management/base.html" %}
 {% block title %}Employee details · AttendFlow{% endblock %}
+{% load static %}
+{% block style %}<link rel="stylesheet" href="{% static 'css/terminal-roles.css' %}">{% endblock %}
 {% block content %}
 <div class="page-header">
     <h2 class="page-title">{{ employee }}</h2>
     <div class="management-actions">
         <a class="btn btn-secondary" href="{{ employee_list_url }}">Back to Employees</a>
-        {% if perms.attendance.view_employeetransfer %}<a class="btn" href="{% url 'employee_transfer' %}?employee={{ employee.pk }}">Transfer</a>{% endif %}
-        {% if perms.attendance.change_employee %}<a class="btn btn-success" href="{% url 'edit_employee' employee.pk %}?return_to={{ employee_list_url|urlencode:'' }}">Edit Employee</a>{% endif %}
-        {% if perms.attendance.delete_employee %}<a class="row-danger" href="{% url 'delete_employee' employee.pk %}?return_to={{ employee_list_url|urlencode:'' }}">Delete employee</a>{% endif %}
+        {% if perms.attendance.view_employeetransfer and not request.terminal_unit and profile.role != "invalid" %}<a class="btn" href="{% url 'employee_transfer' %}?employee={{ employee.pk }}">Transfer</a>{% endif %}
+        {% if perms.attendance.change_employee %}<a class="btn row-edit" href="{% url 'edit_employee' employee.pk %}?return_to={{ employee_list_url|urlencode:'' }}">Edit Employee</a>{% endif %}
+        {% if perms.attendance.delete_employee and not request.terminal_unit %}<a class="row-danger" href="{% url 'delete_employee' employee.pk %}?return_to={{ employee_list_url|urlencode:'' }}">Delete employee</a>{% endif %}
     </div>
 </div>
 <div class="panel-card management-panel">
-    {% include "management/metadata.html" with record=employee %}
-    <section class="management-section">
-        <h3>Terminal settings</h3>
-        <p><strong>Branch</strong> {{ employee.branch|default_if_none:"Not assigned" }}<br>
-            <strong>Department</strong> {{ department_path|default_if_none:"Not assigned" }}</p>
-        <dl class="management-grid">
-            <div><dt>User ID</dt><dd>{{ profile.user_id|default:"Not configured" }}</dd></div>
-            <div><dt>User Role</dt><dd>{{ profile.get_role_display|default:"Not configured" }}</dd></div>
-            <div><dt>Verification Mode</dt><dd>{{ profile.get_verification_mode_display|default:"Not configured" }}</dd></div>
-            <div><dt>Fingerprint</dt><dd>{% if has_verified_fingerprint %}Saved fingerprints available{% else %}Pending enrollment{% endif %}</dd></div>
-        </dl>
-        <p>Role and verification mode are local settings. Capture the fingerprint at the assigned terminal.</p>
-    </section>
-    {% for label, fields in sections.items %}
-        <details class="management-section"{% if forloop.first %} open{% endif %}>
-            <summary>{{ label }}</summary>
-            <dl class="management-grid">
-                {% for name, value in fields %}<div><dt>{{ name|capfirst }}</dt><dd class="management-value">{% if name == "branch" or name == "department" %}{{ value|default_if_none:"Not assigned" }}{% else %}{{ value|default_if_none:"—" }}{% endif %}</dd></div>{% endfor %}
-            </dl>
-        </details>
-    {% endfor %}
+    <dl class="management-grid">
+        <div><dt>Employee ID</dt><dd>{{ employee.pk }}</dd></div>
+        <div><dt>Branch</dt><dd>{{ employee.branch|default_if_none:"Not assigned" }}</dd></div>
+        <div><dt>Department</dt><dd>{{ department_path|default_if_none:"Not assigned" }}</dd></div>
+        <div><dt>User role</dt><dd>{{ role_label }}</dd></div>
+        {% if perms.attendance.view_deviceenrollment %}
+            <div><dt>Fingerprints</dt><dd>{% if has_verified_fingerprint %}Saved fingerprints available{% else %}Pending enrollment{% endif %}</dd></div>
+        {% endif %}
+    </dl>
 </div>
 {% if perms.attendance.view_deviceenrollment %}
     <section class="panel-card management-panel">
         <div class="management-actions">
             <h3>Assigned devices</h3>
-            {% if perms.attendance.add_deviceenrollment %}<a class="btn" href="{% url 'add_enrollment' employee.pk %}?return_to={{ employee_list_url|urlencode:'' }}">Link Terminal</a>{% endif %}
         </div>
-        {% if not has_verified_fingerprint %}<p class="muted-copy">Terminal enrollment status is unverified.</p>{% endif %}
+        <script src="{% static 'js/terminal-roles.js' %}?v=3" defer data-role-revision="{{ role_revision }}"></script>
+        {% if can_sync %}
+            <form id="sync-role" method="post" action="{% url 'sync_employee_role' employee.pk %}" class="management-actions">
+                {% csrf_token %}
+                <input type="hidden" name="role" value="{{ profile.role|default:'user' }}">
+                <button class="btn" type="submit">Sync Now</button>
+            </form>
+            <form hidden id="role-decision" method="post" action="{% url 'sync_employee_role' employee.pk %}">
+                {% csrf_token %}
+                <input type="hidden" name="role" value="{{ profile.role|default:'user' }}">
+                <input type="hidden" name="event"><input type="hidden" name="decision">
+                <input type="hidden" name="enrollments"><input type="hidden" name="propagate">
+            </form>
+        {% endif %}
         <div class="table-wrap">
             <table class="management-table">
-                <thead><tr><th scope="col">Device and branch</th><th scope="col">User ID / PIN</th><th scope="col">Internal UID</th>{% if perms.attendance.change_deviceenrollment or perms.attendance.delete_deviceenrollment %}<th scope="col">Actions</th>{% endif %}</tr></thead>
+                <thead><tr>
+                    <th>Device</th><th>Fingerprints</th><th>Sync status</th><th>Actions</th>
+                </tr></thead>
                 <tbody>
                     {% for enrollment in enrollments %}
-                        <tr>
-                            <td>{{ enrollment.device.assignment_label }}{% if enrollment.outside_employee_branch %} <strong>Branch mismatch</strong>{% endif %}
-                                <ul>
-                                    {% for fingerprint in enrollment.fingerprints.all %}
-                                        <li>{{ fingerprint.finger_label }} · slot {{ fingerprint.slot }} · verified {{ fingerprint.captured_at|date:"Y-m-d H:i:s" }}</li>
-                                    {% empty %}<li>Pending enrollment</li>{% endfor %}
-                                </ul>
+                        <tr data-role-row="{{ enrollment.pk }}" data-event="{{ enrollment.role_event.pk }}"
+                            data-employee="{{ employee }}" data-device="{{ enrollment.device.name }}"
+                            data-previous="{{ enrollment.last_role|default:'Unknown'|capfirst }}" data-current="{{ role_label }}"
+                            data-actual="{{ enrollment.actual_privilege }}" data-import="{{ enrollment.can_import|yesno:'yes,no' }}"
+                            data-export="{{ enrollment.can_export|yesno:'yes,no' }}" data-propagate="{{ enrollment.can_propagate|yesno:'yes,no' }}">
+                            <td><strong>{{ enrollment.device.assignment_label }}</strong>
+                                <br><small>{{ enrollment.registration_status }}</small>
+                                {% if enrollment.outside_employee_branch %}<br><small>Branch mismatch</small>{% endif %}
                             </td>
-                            <td>{{ enrollment.user_id|default:"Not assigned" }}</td><td>{{ enrollment.uid|default_if_none:"—" }}</td>
-                            {% if perms.attendance.change_deviceenrollment or perms.attendance.delete_deviceenrollment %}
-                                <td><div class="row-actions">
-                                    {% if perms.attendance.change_deviceenrollment %}<a href="{% url 'edit_enrollment' employee.pk enrollment.pk %}?return_to={{ employee_list_url|urlencode:'' }}">Edit PIN</a>{% endif %}
-                                    {% if perms.attendance.delete_deviceenrollment %}<a class="row-danger" href="{% url 'remove_enrollment' employee.pk enrollment.pk %}?return_to={{ employee_list_url|urlencode:'' }}">Remove device assignment</a>{% endif %}
-                                </div></td>
-                            {% endif %}
+                            <td>{% for fingerprint in enrollment.fingerprints.all %}{{ fingerprint.finger_label }}{% if not forloop.last %}, {% endif %}{% empty %}Pending enrollment{% endfor %}</td>
+                            <td>
+                                <span class="role-badge role-{{ enrollment.sync_status|slugify }}">{{ enrollment.sync_status }}</span>
+                                {% if enrollment.sync_status == 'Failed' or enrollment.sync_status == 'Unsupported' or enrollment.sync_status == 'Conflict' %}
+                                    <div class="role-issue">{{ enrollment.role_message }}</div>
+                                {% elif enrollment.sync_status == "Pending" and not enrollment.uid and not enrollment.role_event.queued %}
+                                    <div class="role-issue">An enrollment operator must complete this registration.</div>
+                                {% endif %}
+                            </td>
+                            <td><div class="row-actions">
+                                {% if enrollment.can_resolve %}<button type="button" class="btn btn-secondary btn-sm" data-policy="resolve">Resolve conflict</button>{% endif %}
+                                {% if enrollment.can_enroll %}
+                                    <form method="post" action="{% url 'enroll_assigned' employee.pk enrollment.pk %}">
+                                        {% csrf_token %}<button class="btn btn-secondary btn-sm" type="submit">Enroll fingerprint</button>
+                                    </form>
+                                {% endif %}
+                            </div></td>
                         </tr>
-                    {% empty %}<tr><td colspan="{% if perms.attendance.change_deviceenrollment or perms.attendance.delete_deviceenrollment %}4{% else %}3{% endif %}">No devices assigned.</td></tr>{% endfor %}
+                    {% endfor %}
+                    {% for item in local_devices %}
+                        <tr><td><strong>{{ item.device.name }} #{{ item.device_id }}</strong><br><small>Assigned</small></td>
+                            <td>—</td><td>Local only</td><td>
+                                {% if user.is_superuser %}<a href="{% url 'admin:attendance_branchassignment_change' item.pk %}">Manage exception</a>{% endif %}
+                            </td></tr>
+                    {% empty %}{% if not enrollments %}<tr><td colspan="4">No devices assigned.</td></tr>{% endif %}{% endfor %}
                 </tbody>
             </table>
         </div>
@@ -77,4 +98,52 @@
         </ul>
     </section>
 {% endif %}
+<details class="panel-card management-panel">
+    <summary>Advanced details</summary>
+    {% include "management/metadata.html" with record=employee %}
+    <p>User ID · {{ profile.user_id|default:"Not configured" }} · {{ profile.get_verification_mode_display|default:"Not configured" }}</p>
+    {% if perms.attendance.view_deviceenrollment %}
+        {% if not has_verified_fingerprint %}<p class="muted-copy">Terminal enrollment status is unverified.</p>{% endif %}
+        {% if perms.attendance.add_deviceenrollment %}<a href="{% url 'add_enrollment' employee.pk %}">Manage an existing device registration</a>{% endif %}
+        <div class="table-wrap"><table class="management-table">
+            <thead><tr><th>Device</th><th>User ID</th><th>Internal UID</th><th>Last privilege</th><th>Last sync</th><th>Finger slots</th><th>Actions</th></tr></thead>
+            <tbody>{% for enrollment in enrollments %}
+                <tr data-role-row="{{ enrollment.pk }}" data-event="{{ enrollment.role_event.pk }}" data-employee="{{ employee }}" data-device="{{ enrollment.device.name }}">
+                    <td>{{ enrollment.device.name }}</td><td>{{ enrollment.user_id|default:"—" }}</td><td>{{ enrollment.uid|default_if_none:"—" }}</td>
+                            <td>{% if enrollment.actual_privilege == 14 %}Administrator (14){% elif enrollment.actual_privilege == 0 %}User (0){% else %}{{ enrollment.actual_privilege|default_if_none:"Not checked" }}{% endif %}</td>
+
+                    <td>{{ enrollment.last_sync|date:"Y-m-d H:i:s"|default:"—" }}</td>
+                    <td>{% for fingerprint in enrollment.fingerprints.all %}<div>{{ fingerprint.finger_label }} · {{ fingerprint.slot }} · {{ fingerprint.captured_at|date:"Y-m-d H:i:s" }}</div>{% empty %}—{% endfor %}</td>
+                    <td><div class="row-actions">
+                                {% if enrollment.role_import_by_id and enrollment.can_import %}<button type="button" class="btn btn-secondary btn-sm" data-policy="revoke">Revoke trust</button>{% endif %}
+                                {% if perms.attendance.change_deviceenrollment %}<a class="row-edit" href="{% url 'edit_enrollment' employee.pk enrollment.pk %}?return_to={{ employee_list_url|urlencode:'' }}">Edit PIN</a>{% endif %}
+                                {% if perms.attendance.delete_deviceenrollment and not request.terminal_unit %}<a class="row-danger" href="{% url 'remove_enrollment' employee.pk enrollment.pk %}?return_to={{ employee_list_url|urlencode:'' }}">Remove device assignment</a>{% endif %}
+                    </div></td>
+                </tr>
+            {% endfor %}</tbody>
+        </table></div>
+    {% endif %}
+{% if role_history %}
+    <details class="management-section">
+        <summary>Role change history · latest 50 events</summary>
+        <div class="table-wrap"><table class="management-table">
+            <thead><tr><th>Date</th><th>Device ID</th><th>Source</th><th>Operator</th><th>Role</th><th>Device privilege</th><th>Result</th></tr></thead>
+            <tbody>{% for event in role_history %}
+                <tr><td>{{ event.created|date:"Y-m-d H:i:s" }}</td><td>{{ event.device_id|default_if_none:"Local" }}</td>
+                    <td>{{ event.source }}</td><td>{{ event.operator|default:"Unknown" }}{% if event.approved_by %} · Approved by {{ event.approved_by }}{% endif %}</td><td>{{ event.previous_role|default:"—" }} → {{ event.role }}</td>
+                    <td>{{ event.previous_privilege|default_if_none:"—" }} → {{ event.privilege|default_if_none:"—" }}</td>
+                    <td>{{ event.result }} {{ event.message }}</td></tr>
+            {% endfor %}</tbody>
+        </table></div>
+    </details>
+{% endif %}
+    {% for label, fields in sections.items %}
+        <details class="management-section">
+            <summary>{{ label }}</summary>
+            <dl class="management-grid">
+                {% for name, value in fields %}<div><dt>{{ name|capfirst }}</dt><dd class="management-value">{% if name == "branch" or name == "department" %}{{ value|default_if_none:"Not assigned" }}{% else %}{{ value|default_if_none:"—" }}{% endif %}</dd></div>{% endfor %}
+            </dl>
+        </details>
+    {% endfor %}
+</details>
 {% endblock %}

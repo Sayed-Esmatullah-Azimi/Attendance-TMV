@@ -48,6 +48,10 @@
         if (manual) manual.disabled = cannotPrepare;
         read.disabled = blocked;
         ok.disabled = !finished;
+        ok.hidden = !finished;
+        cancel.hidden = finished;
+        start.hidden = finished;
+        manual.hidden = finished || (remoteEnrollmentEnabled && ["ready", "connecting", "waiting", "reading"].includes(dialog.dataset.state));
         cancel.disabled = cancelling;
         close.disabled = cancelling;
         for (const node of fingers) {
@@ -136,6 +140,7 @@
             lockedFinger = true;
             mappingReady = true;
         }
+        dialog.querySelector("[data-role-status]").textContent = data.role_status;
         for (const field of ["registered", "verified", "saved"]) {
             dialog.querySelector("[data-" + field + "]").textContent = data[field] ? "Yes" : "Pending";
         }
@@ -201,6 +206,7 @@
             const wasCancelling = cancelling || cancelRequested;
             cancelling = result.cancelling;
             display(result);
+            if (result.saved && result.verified) window.appAlerts.success("Fingerprint verified and saved.");
             if (wasCancelling && (result.closed || result.saved)) leave();
         }
     });

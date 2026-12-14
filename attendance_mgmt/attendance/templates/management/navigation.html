@@ -1,3 +1,13 @@
+{% if request.terminal_unit %}
+<div class="task-group">
+    <p class="task-group-label">{{ request.terminal_unit.terminal_profile.get_role_display }}</p>
+    {% if perms.attendance.view_employee %}<a class="task-link" href="{% url 'employees' %}">Employees</a>{% endif %}
+    {% if request.terminal_unit.terminal_profile.role == "manager" and perms.attendance.view_autofetchdevicelog %}
+        <a class="task-link" href="/polls/">Attendance Logs</a>
+    {% endif %}
+    <form method="post" action="{% url 'admin:logout' %}">{% csrf_token %}<button type="submit" class="btn btn-secondary">Log out</button></form>
+</div>
+{% else %}
 <div class="task-group">
     <p class="task-group-label">Attendance</p>
     <a class="task-link" href="/" {% if request.path == '/' or request.path|slice:':9' == '/devices/' or request.path|slice:':18' == '/fetch-attendance/' %}aria-current="page"{% endif %}>Devices</a>
@@ -23,4 +33,5 @@
 {% endif %}
 {% if user.is_staff %}
     <a class="task-link administration-entry" href="{% url 'admin:index' %}"{% if request.path == '/cms-import/' %} aria-current="location"{% endif %}>Administration</a>
+{% endif %}
 {% endif %}

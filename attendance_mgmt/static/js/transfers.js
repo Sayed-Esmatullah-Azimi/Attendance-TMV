@@ -4,9 +4,8 @@
     const selected = new Set();
     const connections = {};
     const columns = {
-        employee: "Employee ID", pin: "Terminal ID / PIN", name: "Name", branch: "Branch",
-        department: "Department", role: "Device role", mode: "Verification (local)",
-        fingers: "Fingerprints", card: "Card", password: "Password", enrollment: "Enrollment", result: "Transfer"
+        name: "Name", pin: "User ID", department: "Department", role: "Role",
+        fingers: "Fingerprints", result: "Status"
     };
     let rows = [], filtered = [], page = 1, sort = "name", direction = 1;
     let job, running = false, cancelling = false, confirming = false;
@@ -70,6 +69,17 @@
             };
             row.insertCell().append(box);
             cells(row, Object.keys(columns).map(key => person[key]));
+            const details = document.createElement("details");
+            const summary = document.createElement("summary");
+            summary.textContent = "More";
+            details.append(summary);
+            for (const [label, value] of [["Employee ID", person.employee], ["Branch", person.branch],
+                ["Verification", person.mode], ["Card", person.card], ["Password", person.password], ["Enrollment", person.enrollment]]) {
+                const line = document.createElement("div");
+                line.textContent = label + " · " + (typeof value === "boolean" ? (value ? "Yes" : "No") : value ?? "—");
+                details.append(line);
+            }
+            row.cells[1].append(details);
         }
         updateSelection();
     }
@@ -100,12 +110,12 @@
         const match = () => options.find(option => option.value === input.value);
         function clear() {
             delete connections[input.id];
-            status.textContent = "Disconnected";
+            status.textContent = "Choose a device";
             status.className = "";
             reading.textContent = "";
             warnings.hidden = true;
             warnings.querySelector("ul").replaceChildren();
-            button.textContent = "Connect";
+            button.hidden = true;
             if (source) {
                 selected.clear();
                 element("roster").hidden = true;
@@ -139,7 +149,7 @@
                         warnings.querySelector("ul").append(entry);
                     }
                 }
-                if (data.readError) {
+                if (!data.connected || data.readError) {
                     if (source && data.rows.length) roster(data);
                     button.textContent = "Retry";
                     return;
@@ -147,7 +157,7 @@
                 if (other()?.identity === data.identity) throw Error("These devices share the same serial number.");
                 connections[input.id] = {...option.dataset, identity:data.identity};
                 if (source) roster(data);
-                button.textContent = "Reconnect";
+                button.hidden = true;
             } catch (error) {
                 if (!status.classList.contains("online")) status.textContent = "Connection unconfirmed";
                 reading.textContent = error.message;
@@ -155,6 +165,7 @@
                 problem(error.message);
             } finally {
                 button.disabled = input.disabled = false;
+                button.hidden = Boolean(connections[input.id]);
                 updateSelection();
             }
         }
@@ -294,6 +305,11 @@
     element("next").onclick = () => { page++; draw(); };
     element("all").onclick = () => { filtered.forEach(row => row.key && selected.add(row.key)); draw(); };
     element("none").onclick = () => { selected.clear(); draw(); };
+    if (!root.querySelector("[name=operation]:checked:enabled")) {
+        const allowed = root.querySelector("[name=operation]:enabled");
+        if (allowed) allowed.checked = true;
+        updateSelection();
+    }
     element("preview").onclick = async () => {
         problem();
         element("preview").disabled = true;
@@ -302,6 +318,11 @@
             const {Source, Destination} = connections;
             render(await request("preview", {operation:root.querySelector("[name=operation]:checked").value,
                 source:Source.id, destination:Destination.id, keys:[...selected], identities:[Source.identity, Destination.identity]}));
+            if (job.owner && !element("confirm").disabled && !job.counts.conflicts && !job.counts.unsupported
+                    && job.counts.ready + job.counts.synchronized === job.counts.total) {
+                closeLoading();
+                await process();
+            }
         } catch (error) {
             problem(error.message);
             alerts.error(error.message);

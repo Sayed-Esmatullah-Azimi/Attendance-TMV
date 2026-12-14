@@ -13,6 +13,7 @@ from . import transfer_service as service
 from .fingerprint_device import DeviceBusy
 from .management_views import management_access
 from .models import Device, DeviceEnrollment, EmployeeTransfer
+from .roles import device_access
 from .transfer_devices import Conflict, Disconnected, Incomplete, Unsupported, connected, locked
 
 
@@ -20,7 +21,7 @@ access = management_access("view_employeetransfer", "view_employee", "view_devic
 
 
 def can_manage(user, device):
-    return user.has_perm("attendance.change_device") or user.has_perm("attendance.change_device", device)
+    return device_access(user, device)
 
 
 def devices_for(user):

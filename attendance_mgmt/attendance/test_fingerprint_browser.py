@@ -64,7 +64,8 @@ class FingerprintRecoveryBrowserTests(StaticLiveServerTestCase):
     def open_from_employee(self, page, assignment):
         page.goto(self.live_server_url + reverse("edit_employee", args=[assignment.employee_id]))
         page.locator("#id_user_id").fill(assignment.user_id)
-        page.locator("#fingerprint-device").select_option(str(self.device.pk))
+        expect(page.locator("#fingerprint-device")).to_have_value(str(self.device.pk))
+        expect(page.locator("#fingerprint-device")).to_be_hidden()
         page.get_by_role("button", name="Save and enroll fingerprint").click()
         page.wait_for_url("**/fingerprints/capture/**")
 

@@ -33,7 +33,7 @@
         </form>
     {% else %}
         {% include "admin/attendance/finger_slot_fields.html" with readonly=True %}
-        <p>{% if can_change %}<a href="{% url 'admin:attendance_device_change' device.pk %}">Edit device mode</a> · {% endif %}<a href="{{ return_url }}">Back</a></p>
+        <p>{% if can_change %}<a class="row-edit" href="{% url 'admin:attendance_device_change' device.pk %}">Edit device mode</a> · {% endif %}<a href="{{ return_url }}">Back</a></p>
     {% endif %}
     <details class="slot-details">
         <summary>Help</summary>

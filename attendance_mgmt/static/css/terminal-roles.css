@@ -1,0 +1,26 @@
+.role-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: .45rem;
+    padding: .3rem .7rem;
+    border-radius: 1rem;
+    font-size: .8125rem;
+    line-height: 1.35;
+    font-weight: 650;
+    white-space: nowrap;
+    color: #334155;
+    background: #e2e8f0;
+}
+.role-badge::before {
+    content: "";
+    width: .45rem;
+    height: .45rem;
+    border-radius: 50%;
+    background: currentColor;
+}
+.role-synchronized { background: #dcfce7; color: #166534; }
+.role-synchronizing { background: #dbeafe; color: #1e40af; }
+.role-pending, .role-conflict { background: #fef3c7; color: #854d0e; }
+.role-failed, .role-unsupported { background: #ffe4e6; color: #9f1239; }
+.role-local-only { background: #ede9fe; color: #5b21b6; }
+.role-issue { margin-top: .4rem; max-width: 28ch; font-size: .8125rem; white-space: normal; }

@@ -232,7 +232,31 @@
 .department-tree a[aria-current="true"] { padding-inline-start: .7rem; }
 .department-tree details, .department-tree ul { padding-inline-start: clamp(.45rem, 2vw, 1rem); }
 
+.app-shell :is(.management-panel, .management-section, .department-workspace, .table-wrap, fieldset, .management-grid > *) {
+    min-width: 0;
+    max-width: 100%;
+}
+.app-shell .table-wrap { overflow-x: auto; }
+.app-shell .table-wrap details, .department-tree a { overflow-wrap: anywhere; }
+.app-shell summary { cursor: pointer; font-weight: 600; padding-block: .45rem; }
+.app-shell :is(.management-grid dd, .role-issue, .page-title) { overflow-wrap: anywhere; }
+.app-shell :is(.row-actions, .management-actions) form { margin: 0; }
+#employee-form [hidden], #transfer [hidden] { display: none !important; }
+#employee-form #id_add_devices { display: flex; flex-wrap: wrap; gap: .6rem; }
+#employee-form #id_add_devices label {
+    border: 1px solid var(--border, #cbd5e1);
+    border-radius: .55rem;
+    padding: .5rem .75rem;
+    cursor: pointer;
+}
+#employee-form #id_add_devices label:has(:checked) { border-color: #3b82f6; background: rgb(59 130 246 / 10%); }
+#fingerprint-target [role="status"] { font-weight: 600; font-size: .9rem; }
 @media (max-width: 42rem) {
+    .page-header, .department-selection { align-items: stretch; flex-direction: column; }
+    .app-shell .page-header .btn, #employee-form > .management-actions button { flex: 1 1 auto; min-height: 44px; }
+    .app-shell .management-grid { grid-template-columns: minmax(0, 1fr); }
+    .app-shell .row-actions { min-width: 8rem; }
+    .app-shell .department-tree :is(ul, details) { padding-inline-start: .5rem; }
     .management-actions { gap: .5rem .75rem; }
     .management-panel { padding: .85rem; }
 }

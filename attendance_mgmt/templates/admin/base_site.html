@@ -39,10 +39,11 @@
 <link rel="stylesheet" href="{% static 'css/admin.css' %}">
 <link rel="stylesheet" href="{% static 'css/task-navigation.css' %}">
 <link rel="stylesheet" href="{% static 'css/admin-layout.css' %}">
+<link rel="stylesheet" href="{% static 'css/record-actions.css' %}">
 {% endblock %}
 {% block extrahead %}
     {{ block.super }}
     {% include "includes/alerts.html" %}
-    <script src="{% static 'js/admin-alerts.js' %}" defer></script>
+    <script src="{% static 'js/admin-alerts.js' %}?v=2" defer></script>
     <script src="{% static 'js/navigation-drawer.js' %}" defer></script>
 {% endblock %}

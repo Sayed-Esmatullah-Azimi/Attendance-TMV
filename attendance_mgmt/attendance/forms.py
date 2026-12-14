@@ -5,8 +5,10 @@ from django.db.models import Q
 from django.views.decorators.debug import sensitive_variables
 
 from .fingerprint_slots import FINGERS, devices_with_slot_conflicts, global_slot_mapping, validate_slots
-from .fingerprint_targets import eligible_devices
+from .fingerprint_targets import device_choices, eligible_devices, picker_id
+from . import branch_assignments
 from .models import Branch, Department, Device, DeviceEnrollment, Employee, TerminalProfile
+from . import roles
 
 
 class FingerSlotForm(forms.Form):
@@ -64,7 +66,7 @@ EMPLOYEE_SECTIONS = {
                             "province", "district", "village"),
     "Qualifications": ("education_level", "major", "experience", "cover_letter"),
 }
-EMPLOYEE_MAIN = ("user_id", "name", "role", "verification_mode", "fingerprint", "card_number", "password")
+EMPLOYEE_MAIN = ("user_id", "name", "role")
 
 
 class ManagementForm(forms.ModelForm):
@@ -156,13 +158,11 @@ class DeviceMultipleChoiceField(DeviceChoiceLabels, forms.ModelMultipleChoiceFie
 
 
 class EmployeeForm(ManagementForm):
-    user_id = forms.CharField(
-        label="User ID", max_length=64,
-        help_text="Used for new assignments. Existing terminal PINs can be edited per device.",
-    )
+    user_id = forms.CharField(label="User ID", max_length=64)
     name = forms.CharField(label="Name", max_length=201)
-    role = forms.ChoiceField(label="User Role", choices=TerminalProfile.Role.choices)
-    verification_mode = forms.ChoiceField(label="Verification Mode", choices=TerminalProfile.Verification.choices)
+    role = forms.ChoiceField(label="User Role", choices=TerminalProfile.Role.choices, initial=TerminalProfile.Role.USER)
+    verification_mode = forms.ChoiceField(label="Verification method", choices=TerminalProfile.Verification.choices,
+                                          required=False)
     card_number = forms.CharField(label="Card Number", max_length=64, required=False)
     password = forms.CharField(
         label="Password", max_length=128, required=False,
@@ -173,7 +173,7 @@ class EmployeeForm(ManagementForm):
         empty_label="Not assigned",
     )
     add_devices = DeviceMultipleChoiceField(
-        queryset=Device.objects.none(), required=False, widget=DeviceCheckboxes, label="Add devices",
+        queryset=Device.objects.none(), required=False, widget=DeviceCheckboxes, label="Devices",
     )
     remove_devices = DeviceMultipleChoiceField(
         queryset=Device.objects.none(), required=False, widget=forms.CheckboxSelectMultiple,
@@ -189,9 +189,11 @@ class EmployeeForm(ManagementForm):
         fields = tuple(name for section in EMPLOYEE_SECTIONS.values() for name in section)
         field_classes = {"cover_letter": CMSLongTextField}
 
-    def __init__(self, *args, user, department_context=None, **kwargs):
+    def __init__(self, *args, user, department_context=None, branch_context=None, **kwargs):
         super().__init__(*args, **kwargs)
         self.department_context = department_context
+        self.creating = self.instance._state.adding
+        self.operator = user
         self.profile = getattr(self.instance, "terminal_profile", None) if self.instance.pk is not None else None
         self.initial.update({
             "name": str(self.instance).strip(),
@@ -201,6 +203,27 @@ class EmployeeForm(ManagementForm):
             "card_number": self.profile.card_number if self.profile else "",
         })
         self.fields["name"].strip = True
+        self.fields["role"].choices = [
+            (value, label) for value, label in ((roles.Role.USER, "User"), (roles.Role.SUPERVISOR, "Supervisor"))
+            if roles.can_change(user, self.initial["role"], value)
+        ]
+        if self.initial["role"] not in (roles.Role.USER, roles.Role.SUPERVISOR):
+            self.fields["role"].choices = [("", "Keep current role")] + list(self.fields["role"].choices)
+            self.fields["role"].required = False
+        self.fields["role"].widget.attrs["aria-describedby"] = "role-summary"
+        link = getattr(user, "terminaloperator", None)
+        if link and link.profile.role in roles.LOCAL_ROLES:
+            unit = link.profile.employee
+            self.fields["branch"].queryset = Branch.objects.filter(pk=unit.branch_id)
+            self.fields["department"].queryset = Department.objects.filter(pk=unit.department_id)
+            self.fields["manager"].queryset = Employee.objects.filter(
+                branch_id=unit.branch_id, department_id=unit.department_id,
+            )
+            self.fields["branch"].required = self.fields["department"].required = True
+            if link.profile.role == roles.Role.ENROLLER and not self.instance._state.adding:
+                for name in self.Meta.fields:
+                    if name in self.fields:
+                        self.fields[name].disabled = True
         if self.profile and self.profile.password_hash:
             self.fields["password"].help_text = "Leave blank to keep the saved password."
         self.original_branch_id = self.instance.branch_id
@@ -208,25 +231,47 @@ class EmployeeForm(ManagementForm):
         self.fields["branch"].empty_label = "Not assigned"
         if self.instance._state.adding:
             self.fields["branch"].required = self.fields["department"].required = True
+        self.context_branch = branch_context
         if department_context is not None:
-            for name, value in (("branch", department_context.branch_id), ("department", department_context.pk)):
-                self.initial[name] = value
-                self.fields[name].disabled = True
-            self.fields["branch"].required = department_context.branch_id is not None
+            self.initial["department"] = department_context.pk
+            self.fields["department"].disabled = True
+            if department_context.branch_id is not None:
+                self.context_branch = department_context.branch
+            if self.context_branch:
+                self.initial["branch"] = self.context_branch.pk
+                self.fields["branch"].disabled = True
+        elif self.instance._state.adding and self.is_bound and not self.data.get("branch"):
+            department_id = picker_id(self.data.get("department"))
+            if department_id is not None:
+                branch_id = self.fields["department"].queryset.filter(pk=department_id).values_list(
+                    "branch_id", flat=True,
+                ).first()
+                if branch_id is not None:
+                    self.data = self.data.copy()
+                    self.data["branch"] = str(branch_id)
 
         self.can_view_assignments = user.has_perm("attendance.view_deviceenrollment")
         self.assignments = []
+        self.local_devices = []
         if self.can_view_assignments and not self.instance._state.adding:
-            self.assignments = list(self.instance.enrollments.select_related("device__branch"))
+            assignments = self.instance.enrollments.select_related("device__branch")
+            local = self.instance.branch_assignments.filter(active=True).select_related("device")
+            if link and link.profile.role in roles.LOCAL_ROLES:
+                assignments = assignments.filter(device__branch_id=unit.branch_id)
+                local = local.filter(device__branch_id=unit.branch_id)
+            self.local_devices = list(local)
+            self.assignments = list(assignments)
         linked_ids = {assignment.device_id for assignment in self.assignments}
         if self.can_view_assignments and user.has_perm("attendance.add_deviceenrollment"):
-            self.fields["add_devices"].queryset = Device.objects.select_related("branch").filter(
-                branch__isnull=False,
-            ).exclude(pk__in=linked_ids).order_by("name", "pk")
+            choices = device_choices().filter(pk__in=branch_assignments.eligible_devices().values("pk"))
+            if not self.creating:
+                excluded = self.instance.branch_assignments.filter(excluded=True).values("device_id")
+                choices = choices.exclude(pk__in=excluded)
+            self.fields["add_devices"].queryset = choices.exclude(pk__in=linked_ids).order_by("name", "pk")
         else:
             del self.fields["add_devices"]
         if self.assignments and user.has_perm("attendance.delete_deviceenrollment"):
-            self.fields["remove_devices"].queryset = Device.objects.select_related("branch").filter(
+            self.fields["remove_devices"].queryset = device_choices().filter(
                 pk__in=linked_ids,
             ).order_by("name", "pk")
         else:
@@ -234,6 +279,10 @@ class EmployeeForm(ManagementForm):
             del self.fields["confirm_remove_devices"]
         if not self.assignments:
             del self.fields["keep_outside_devices"]
+        if link and link.profile.role in roles.LOCAL_ROLES:
+            for field in ("add_devices", "remove_devices"):
+                if field in self.fields:
+                    self.fields[field].queryset = self.fields[field].queryset.filter(branch_id=unit.branch_id)
 
     @property
     def kept_outside_assignments(self):
@@ -257,6 +306,21 @@ class EmployeeForm(ManagementForm):
             if (branch_id, department.pk) != (self.original_branch_id, self.original_department_id):
                 self.add_error("department", "Choose a department from the selected branch or a shared department.")
 
+        if values.get("employment_status") in branch_assignments.INACTIVE:
+            if self.data.get("action") == "save_enroll":
+                self.add_error("employment_status", "Inactive employees cannot start a registration.")
+            if "add_devices" in values:
+                values["add_devices"] = []
+        elif self.creating and branch_id and "add_devices" in values:
+            # A fingerprint session authorizes registration on its selected scanner.
+            # All other branch devices retain their local-only memberships.
+            if self.data.get("action") == "save_enroll" and self.data.get("fingerprint_device"):
+                target = picker_id(self.data["fingerprint_device"])
+                values["add_devices"] = list(self.fields["add_devices"].queryset.filter(pk=target))
+                if not values["add_devices"]:
+                    self.add_error("add_devices", "Choose an eligible scanner at the employee's branch.")
+            elif not values["add_devices"]:
+                values["add_devices"] = list(self.fields["add_devices"].queryset.filter(branch_id=branch_id))
         if any(device.branch_id != branch_id for device in values.get("add_devices", ())):
             self.add_error("add_devices", "Choose devices from the selected branch.")
         if values.get("remove_devices"):
@@ -267,9 +331,19 @@ class EmployeeForm(ManagementForm):
             ).exists():
                 self.add_error("remove_devices", "Assignments with fingerprint or capture history cannot be removed.")
         user_id = values.get("user_id")
+        role = values.get("role")
+        if role == roles.Role.INVALID:
+            if self.data.get("action") == "save_enroll":
+                self.add_error("role", roles.DISABLED)
+            if values.get("password") or values.get("card_number", "") != self.initial["card_number"]:
+                self.add_error("role", "Disabled accounts cannot enroll new credentials.")
+        if role and roles.Role.SUPERVISOR in (role, self.initial["role"]) and not self.operator.has_perm(
+            "attendance.assign_supervisor"
+        ):
+            self.add_error("role", "Supervisor accounts require separate authorization.")
         if user_id and not user_id.strip():
             self.add_error("user_id", "Enter a valid User ID.")
-        if user_id:
+        if user_id and role != roles.Role.INVALID:
             mode = values.get("verification_mode")
             if mode == TerminalProfile.Verification.CARD and not values.get("card_number", "").strip():
                 self.add_error("card_number", "Enter a card number for card verification.")
@@ -288,6 +362,12 @@ class EmployeeForm(ManagementForm):
                 if not values.get("keep_outside_devices"):
                     self.add_error("keep_outside_devices", "Choose whether to keep or remove these assignments.")
         return values
+
+    def clean_role(self):
+        return self.cleaned_data.get("role") or self.initial["role"]
+
+    def clean_verification_mode(self):
+        return self.cleaned_data.get("verification_mode") or self.initial["verification_mode"]
 
     def clean_name(self):
         name = self.cleaned_data["name"]
@@ -310,9 +390,17 @@ class EmployeeForm(ManagementForm):
         # These explicit choices leave all other assignments and their PINs intact.
         removed = [device.pk for device in self.cleaned_data.get("remove_devices", ())]
         if removed:
+            for device_id in removed:
+                branch_assignments.exclude_pair(self.instance.pk, device_id)
             self.instance.enrollments.filter(device_id__in=removed).delete()
         user_id = self.cleaned_data.get("user_id")
+        previous = self.profile.role if self.profile else ""
         if user_id:
+            current = TerminalProfile.objects.filter(employee=self.instance).values_list("role", flat=True).first()
+            if (current or "") != previous or not roles.can_change(
+                self.operator, previous or roles.Role.USER, self.cleaned_data["role"]
+            ):
+                raise ValidationError("The role changed or is not authorized. Reload the employee.")
             profile = self.profile or TerminalProfile(employee=self.instance)
             profile.user_id = user_id
             profile.role = self.cleaned_data["role"]
@@ -321,8 +409,10 @@ class EmployeeForm(ManagementForm):
             if self.cleaned_data["password"]:
                 profile.password_hash = make_password(self.cleaned_data["password"])
             profile.save()
-        for device in self.cleaned_data.get("add_devices", ()):
-            self.instance.enrollments.create(device=device, user_id=user_id or None)
+        added = [self.instance.enrollments.create(device=device, user_id=user_id or None)
+                 for device in self.cleaned_data.get("add_devices", ())]
+        if user_id and (previous != profile.role or added):
+            roles.record_change(self.operator, self.instance, previous, profile.role, added=added)
 
     def clean_email(self):
         value = self.cleaned_data["email"]
@@ -350,6 +440,8 @@ class DeviceEnrollmentForm(ManagementForm):
             self.fields["device"].queryset = eligible_devices(
                 user, employee.branch_id, employee.pk,
             ).filter(assigned_to_employee=False)
+            if employee.employment_status in branch_assignments.INACTIVE:
+                self.fields["device"].queryset = Device.objects.none()
         else:
             self.fields["device"].queryset = Device.objects.select_related("branch").filter(pk=self.instance.device_id)
             self.fields["device"].disabled = True

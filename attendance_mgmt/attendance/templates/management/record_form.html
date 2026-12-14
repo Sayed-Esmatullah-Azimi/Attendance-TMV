@@ -14,9 +14,11 @@
     {% endif %}
     {% if employee_form %}
         {% if department_path %}
-            <p><strong>Branch</strong> {{ form.department_context.branch|default_if_none:"Not assigned" }}<br>
+            <p>{% if form.context_branch %}<strong>Branch</strong> {{ form.context_branch }}<br>{% endif %}
                 <strong>Department</strong> {{ department_path }}</p>
-            <div hidden>{% include "management/fields.html" with fields=organization_fields %}</div>
+            <div hidden>{{ form.department }}</div>{{ form.department.errors }}
+            <div class="management-field"{% if form.context_branch %} hidden{% endif %}>{{ form.branch.label_tag }}{{ form.branch }}</div>
+            {{ form.branch.errors }}
         {% elif organization_fields %}
             <section class="management-section">
                 <h3>Branch and department</h3>
@@ -24,7 +26,7 @@
             </section>
         {% endif %}
     {% endif %}
-    {% if employee_form %}<h3 class="form-heading">Employee and terminal profile</h3>{% endif %}
+    {% if employee_form %}<h3 class="form-heading">Employee</h3>{% endif %}
     <div class="management-grid">
         {% include "management/fields.html" with fields=main_fields %}
     </div>
@@ -35,7 +37,10 @@
         {% include "management/fingerprint_target.html" %}
     {% endif %}
     {% if employee_form %}
-        <p class="muted-copy">User Role and Verification Mode are saved here. Configure them on the terminal if needed.</p>
+        <details class="management-section"{% if form.verification_mode.errors or form.password.errors or form.card_number.errors %} open{% endif %}>
+            <summary>Other sign-in methods</summary>
+            <div class="management-grid">{% include "management/fields.html" with fields=credential_fields %}</div>
+        </details>
         <details class="management-section" {% if form.errors %}open{% endif %}>
             <summary>Additional details</summary>
             {% for label, fields in sections %}
@@ -60,7 +65,9 @@
 </form>
 {% if employee_form %}
     {% load static %}
-    <script src="{% static 'js/employee-assignments.js' %}"></script>
-    {% if can_capture %}<script src="{% static 'js/fingerprint-target.js' %}?v=3"></script>{% endif %}
+    {{ role_descriptions|json_script:"role-descriptions" }}
+    <script src="{% static 'js/terminal-roles.js' %}?v=4" defer></script>
+    <script src="{% static 'js/employee-assignments.js' %}?v=8" data-creating="{{ form.creating|yesno:'yes,no' }}"></script>
+    {% if can_capture %}<script src="{% static 'js/fingerprint-target.js' %}?v=4"></script>{% endif %}
 {% endif %}
 {% endblock %}

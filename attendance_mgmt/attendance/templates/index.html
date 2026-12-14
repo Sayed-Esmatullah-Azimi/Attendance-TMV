@@ -5,7 +5,13 @@
         <div>
             <h2 class="page-title">Devices</h2>
         </div>
-        {% if user.is_staff and perms.attendance.add_device %}<a class="btn btn-success" href="{% url 'admin:attendance_device_add' %}">Add device</a>{% endif %}
+        <div class="toolbar-actions">
+            {% url 'admin:attendance_device_branch_preview' as preview_url %}
+            {% if preview_url and user.is_staff and perms.attendance.change_device and perms.attendance.view_branch %}
+                <a class="btn btn-secondary" href="{{ preview_url }}">Review device branches</a>
+            {% endif %}
+            {% if user.is_staff and perms.attendance.add_device %}<a class="btn btn-success" href="{% url 'admin:attendance_device_add' %}">Add device</a>{% endif %}
+        </div>
     </div>
 
     {% if device_list %}
@@ -35,10 +41,8 @@
             <table>
                 <thead>
                 <tr>
-                    <th class="th">No.</th>
                     <th class="th">Name</th>
-                    <th class="th">Branch</th>
-                    <th class="th">IP</th>
+                    <th class="th">Assigned employees</th>
                     <th class="th">Connection</th>
                     <th class="th">Attendance</th>
                     <th class="th">Actions</th>
@@ -46,11 +50,28 @@
                 </thead>
                 <tbody>
                 {% for device in device_list %}
+                    {% ifchanged device.branch_id %}
+                        <tr><th colspan="5" class="th" scope="rowgroup">
+                            {% if device.branch %}{{ device.branch }}{% else %}<strong>⚠ Branch not assigned</strong>{% endif %}
+                        </th></tr>
+                    {% endifchanged %}
                     <tr data-device-row data-device-id="{{ device.id }}" data-device-name="{{ device.name }}">
-                        <td><span class="serial-badge">{{ forloop.counter }}</span></td>
-                        <td><strong>{{ device.name }}</strong></td>
-                        <td>{{ device.branch|default_if_none:"Branch not assigned" }}</td>
-                        <td>{{ device.ip }}</td>
+                        <td><strong>{{ device.name }}</strong> <small>#{{ device.pk }}</small>
+                            <details><summary>Details</summary>
+                                <span>{{ device.ip }}</span>
+                                <div class="row-actions">
+                                {% if user.is_staff and perms.attendance.change_device %}
+                                    <a class="row-edit" href="{% url 'admin:attendance_device_change' device.pk %}">Edit device</a>
+                                {% endif %}
+                                {% if user.is_staff and perms.attendance.view_device and perms.attendance.delete_device %}<a class="row-danger" href="{% url 'delete_device' device.pk %}">Delete device</a>{% endif %}
+                                </div>
+                            </details>
+                        </td>
+                        <td>{% if perms.attendance.view_employee and perms.attendance.view_deviceenrollment %}{{ device.employee_count }}{% else %}—{% endif %}
+                            {% if user.is_staff and perms.attendance.change_device %}
+                                <a href="{% url 'admin:attendance_device_change' device.pk %}#id_branch">{% if device.branch %}Change branch{% else %}Assign branch{% endif %}</a>
+                            {% endif %}
+                        </td>
                         <td class="status-cell">
                             <span class="device-status" data-connect-status>
                                 <span class="status-dot"></span>
@@ -69,10 +90,6 @@
                                 {% if perms.attendance.view_device and perms.attendance.view_employee and perms.attendance.view_deviceenrollment %}
                                     <a href="{% url 'device_employees' device.pk %}" class="btn btn-secondary btn-sm">Assigned Employees</a>
                                 {% endif %}
-                                {% if user.is_staff and perms.attendance.change_device %}
-                                    <a href="{% url 'admin:attendance_device_change' device.pk %}" class="btn btn-secondary btn-sm">Edit Device</a>
-                                {% endif %}
-                                {% if user.is_staff and perms.attendance.view_device and perms.attendance.delete_device %}<a class="row-danger" href="{% url 'delete_device' device.pk %}">Delete device</a>{% endif %}
                                 <button type="button" class="again-connect btn-sm" data-again-connect>Retry connection</button>
                                 <button type="button" class="again-fetch btn-sm" data-again-fetch>Retry fetch</button>
                             </div>

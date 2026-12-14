@@ -1,6 +1,8 @@
 from django.http import HttpResponse
+from django.db.models import Count, OuterRef, Q
+from django.db.models.functions import Coalesce
 from django.shortcuts import render, redirect
-from .models import Device, APIUser, LocalIP
+from .models import BranchAssignment, Device, APIUser, LocalIP
 from zk import ZK
 from zk.exception import ZKErrorConnection, ZKErrorResponse, ZKNetworkError
 from datetime import datetime, timedelta
@@ -85,7 +87,15 @@ def index(request):
     if not request.user.is_authenticated:
         return redirect(f"{'/admin'}?next={request.path}")
 
-    devices_list = Device.objects.select_related("branch").all()
+    devices_list = Device.objects.select_related("branch").order_by("branch__branch_name", "branch_id", "name", "pk")
+    if request.user.has_perms(("attendance.view_employee", "attendance.view_deviceenrollment")):
+        local_counts = BranchAssignment.objects.filter(device_id=OuterRef("pk"), active=True).values(
+            "device_id"
+        ).annotate(total=Count("pk")).values("total")
+        devices_list = devices_list.annotate(
+            employee_count=Count("enrollments__employee_id", filter=Q(enrollments__active=True), distinct=True)
+            + Coalesce(local_counts, 0)
+        )
     api_user = APIUser.objects.first()
     localIP = LocalIP.objects.first()
     context = {
@@ -98,6 +108,11 @@ def index(request):
 
 
 def device_details(request, device_id):
+    from . import roles
+    from .role_sync import synchronizing
+    from .role_access import scoped_employees
+    from .models import Employee
+
     try:
         device = Device.objects.get(id=device_id)
         api_user = APIUser.objects.first()
@@ -108,6 +123,18 @@ def device_details(request, device_id):
             "localIP": localIP,
             "today": timezone.localdate(),
         }
+        if request.user.has_perms(("attendance.view_employee", "attendance.view_deviceenrollment",
+                                   "attendance.view_device")) and roles.device_access(request.user, device):
+            employees = scoped_employees(request.user, Employee.objects.all())
+            rows = device.enrollments.filter(employee__in=employees).select_related(
+                "employee__terminal_profile",
+            ).prefetch_related("role_events")
+            syncing = synchronizing(device.pk)
+            for row in rows:
+                roles.describe_assignment(row, roles.role_for(row.employee))
+                if syncing:
+                    row.sync_status = "Synchronizing"
+            context["role_rows"] = rows
         return render(request, "device-details.html", context)
     except Device.DoesNotExist:
         return HttpResponse("Device not found", status=404)
@@ -120,6 +147,7 @@ def connect(request):
         device_id = request.POST.get('device')
         device = Device.objects.get(id=device_id)
         conn = _connect_to_device(device)
+        conn._attendflow_device_pk = device.pk
         return JsonResponse({
             'is_connected': conn.is_connect,
             'device_id': device.id,
@@ -181,6 +209,8 @@ def check_connection(request):
 
 
 def fetch_attendance(request):
+    from .fingerprint_device import exclusive_device
+
     global conn
     if request.method != "POST":
         return JsonResponse({"error": "Invalid request method. Only POST is allowed."}, status=405)
@@ -203,7 +233,8 @@ def fetch_attendance(request):
 
         if device_id:
             device = Device.objects.get(id=device_id)
-            filtered_logs = _fetch_attendance_logs(device, start_date, end_date)
+            with exclusive_device(f"attendance-{device.pk}", wait=True):
+                filtered_logs = _fetch_attendance_logs(device, start_date, end_date)
         else:
             if conn is None:
                 return JsonResponse({
@@ -214,7 +245,9 @@ def fetch_attendance(request):
                     "device_id": None,
                     "error": "Device is not connected. Please connect first."
                 }, status=500)
-            filtered_logs = _fetch_attendance_logs(None, start_date, end_date, conn)
+            active = conn
+            with exclusive_device(f"attendance-{active._attendflow_device_pk}", wait=True):
+                filtered_logs = _fetch_attendance_logs(None, start_date, end_date, active)
 
         return JsonResponse({
             "status": "success",

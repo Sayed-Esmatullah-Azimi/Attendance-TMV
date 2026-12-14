@@ -1,27 +1,10 @@
-<section class="management-section" id="fingerprint-target" data-employee="{{ record.pk|default:'' }}"
-         data-options-url="{% url 'fingerprint_devices' %}">
-    <h3>Fingerprint enrollment</h3>
+<div id="fingerprint-target" data-employee="{{ record.pk|default:'' }}" data-options-url="{% url 'fingerprint_devices' %}">
     <input type="hidden" name="fingerprint_form" value="{{ fingerprint_form_token }}">
-    <div class="management-field">
-        <label for="fingerprint-device">Device for this fingerprint scan</label>
-        <select id="fingerprint-device" name="fingerprint_device">
-            <option value="">Select a terminal</option>
-            {% for device in capture_picker.devices %}
-                <option value="{{ device.id }}" data-check-url="{{ device.check_url }}"
-                        {% if device.id|stringformat:"s" == fingerprint_selected %}selected{% endif %}>
-                    {{ device.label }}
-                </option>
-            {% endfor %}
-        </select>
+    <div class="management-field" data-scanner hidden>
+        <label for="fingerprint-device">Scan fingerprints on</label>
+        <select id="fingerprint-device" name="fingerprint_device"></select>
     </div>
-    <p aria-live="polite" data-picker-state>{{ capture_picker.empty }}</p>
-    <button type="button" class="btn btn-sm" data-picker-retry hidden>Reload devices</button>
-    <p data-unassigned-help{% if not capture_picker.unassigned %} hidden{% endif %}>
-        For a K50 without a branch, open <a href="/">Devices</a>, choose <strong>Edit Device</strong>, and assign its branch.
-    </p>
-    <p>Choose one terminal for this scan. After it connects, use <strong>Save and enroll fingerprint</strong>.</p>
-    <p class="terminal-status" aria-live="polite"><strong data-terminal-label></strong> <span data-terminal-status></span>
-        <span data-terminal-slot-mode></span>
-        <time data-terminal-checked></time> <span data-terminal-message></span></p>
-    <button type="button" class="btn btn-sm" data-terminal-retry hidden>Connect / Retry</button>
-</section>
+    <span role="status" data-terminal-status></span>
+    <button type="button" class="btn btn-secondary btn-sm" data-terminal-retry hidden>Retry connection</button>
+</div>
+{{ capture_picker.devices|json_script:"scan-options" }}

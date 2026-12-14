@@ -1,0 +1,42 @@
+{% extends "admin/base_site.html" %}
+{% block extrastyle %}
+{{ block.super }}
+<style>
+    #match-list { width:100%; }
+    #match-list select { width:100%; min-width:14rem; max-width:34rem; }
+    #match-list :is(td,th) { vertical-align:middle; overflow-wrap:anywhere; }
+    #match-list td:first-of-type { white-space:nowrap; }
+    @media (max-width: 900px) {
+        #match-list :is(tbody,tr,td,th) { display:block; }
+        #match-list thead { display:none; }
+        #match-list tr { padding:.75rem; border-bottom:1px solid var(--hairline-color); }
+        #match-list :is(td,th) { padding:.25rem; border:0; }
+        #match-list select { min-width:0; max-width:100%; }
+    }
+</style>
+{% endblock %}
+{% block content %}
+<p>Review {{ rows|length }} unassigned devices. Change any branch or leave it unassigned. A verified backup is required before saving.
+Existing assignments, employees and attendance will stay intact.</p>
+<div class="module" style="overflow-x:auto">
+<table id="match-list">
+<thead><tr><th>Device</th><th>Address</th><th>Assign to branch</th><th>Original suggestion</th></tr></thead>
+<tbody>
+{% for row in rows %}
+<tr><th><a href="{% url 'admin:attendance_device_change' row.device.pk %}">{{ row.device }} #{{ row.device.pk }}</a></th>
+<td>{{ row.device.ip }}</td><td><select form="branch-preview" name="branch_{{ row.device.pk }}" aria-label="Branch for {{ row.device }} {{ row.device.ip }}">
+<option value="">Leave unassigned</option>
+{% for branch in options %}<option value="{{ branch.pk }}"{% if not row.warning and branch == row.branch %} selected{% endif %}>{{ branch }} #{{ branch.pk }}</option>{% endfor %}
+</select></td>
+<td>{% if row.warning %}<strong class="errornote">{{ row.warning }}</strong>{% else %}{{ row.branch }}<br><small>Exact name match</small>{% endif %}</td></tr>
+{% empty %}<tr><td colspan="4">All devices have a branch.</td></tr>{% endfor %}
+</tbody></table>
+</div>
+<form method="post" id="branch-preview">
+{% csrf_token %}
+<input type="hidden" name="preview" value="{{ preview }}">
+{% if rows %}<input type="submit" class="default" value="Confirm assignments">{% endif %}
+<a href="{% url 'admin:attendance_device_changelist' %}?branch__isnull=True">Assign manually</a>
+</form>
+<p>For replacement hardware, add a new device and retain the old record for historical attendance.</p>
+{% endblock %}

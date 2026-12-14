@@ -9,6 +9,7 @@ from django.utils import timezone
 
 from attendance.models import APIUser, AutoFetchDeviceLog, AutoFetchDeviceStatus, AutoFetchLog, AutoFetchSchedule, Device
 from attendance.views import _connect_to_device, _fetch_attendance_logs, _format_device_error
+from attendance.fingerprint_device import exclusive_device
 
 
 CMS_TOKEN_URL = "https://cms.afganturkmaarif.org/api/token"
@@ -210,7 +211,11 @@ class Command(BaseCommand):
     def _kabul_today(self):
         return self._kabul_now().date()
 
-    def _run_device_attempt(
+    def _run_device_attempt(self, log, schedule, device, *args, **kwargs):
+        with exclusive_device(f"attendance-{device.pk}", wait=True):
+            return self._fetch_device_attempt(log, schedule, device, *args, **kwargs)
+
+    def _fetch_device_attempt(
         self,
         log,
         schedule,

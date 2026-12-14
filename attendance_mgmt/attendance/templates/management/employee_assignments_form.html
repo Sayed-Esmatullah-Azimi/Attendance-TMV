@@ -1,12 +1,14 @@
 <section class="management-section">
     <h3>Assigned devices</h3>
-    <p>Choose the terminals this employee is assigned to. You can assign more than one.</p>
+    {% if not form.creating %}
+        {% for item in form.local_devices %}<p>{{ item.device.name }} #{{ item.device_id }} · Assigned locally</p>{% endfor %}
+    {% endif %}
     {% with outside=form.kept_outside_assignments %}
         {% if form.assignments %}
             <ul>
                 {% for assignment in form.assignments %}
-                    <li data-device-branch="{{ assignment.device.branch_id|default_if_none:'' }}">
-                        {{ assignment.device.assignment_label }} · PIN {{ assignment.user_id|default:"Not assigned" }}
+                    <li data-device-branch="{{ assignment.device.branch_id|default_if_none:'' }}" data-assigned="{{ assignment.device_id }}">
+                        {{ assignment.device.assignment_label }}
                         <strong data-branch-mismatch{% if assignment not in outside %} hidden{% endif %}>Branch mismatch</strong>
                     </li>
                 {% endfor %}
@@ -21,13 +23,19 @@
     {% endwith %}
     {% if form.add_devices %}
         <fieldset>
-            <legend>{{ form.add_devices.label }}</legend>
+            {% if not form.creating %}<details{% if form.add_devices.errors %} open{% endif %}><summary>Register on a device</summary>{% endif %}
             {{ form.add_devices.errors }}
             {{ form.add_devices }}
+            {% if not form.creating %}</details>{% endif %}
             <p data-no-available-devices hidden></p>
+            {% if request.user.is_staff and perms.attendance.change_device %}
+                {% url 'admin:attendance_device_branch_preview' as preview_url %}
+                <a data-device-setup hidden href="{% if preview_url and perms.attendance.view_branch %}{{ preview_url }}{% else %}{% url 'admin:attendance_device_changelist' %}?branch__isnull=True{% endif %}">Assign devices to branches</a>
+            {% endif %}
         </fieldset>
     {% endif %}
     {% if form.remove_devices %}
+        <details{% if form.remove_devices.errors or form.confirm_remove_devices.errors %} open{% endif %}><summary>Remove a device</summary>
         <fieldset>
             <legend>{{ form.remove_devices.label }}</legend>
             <p>Select the devices to unlink. Saving removes their local assignments and PINs only.</p>
@@ -38,5 +46,6 @@
                 {{ form.confirm_remove_devices.errors }}
             </div>
         </fieldset>
+        </details>
     {% endif %}
 </section>

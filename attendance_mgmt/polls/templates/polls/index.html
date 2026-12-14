@@ -99,34 +99,30 @@
             <table class="device-log-table">
                 <thead>
                     <tr>
-                        <th>No</th>
-                        <th>Device Name</th>
-                        <th>IP Address</th>
-                        <th>Status Flow</th>
-                        <th>Final Status</th>
+                        <th>Device</th>
+                        <th>Status</th>
                         <th>Last Attempt<br><span class="muted-text">Kabul Time</span></th>
                         <th>Last Success<br><span class="muted-text">Kabul Time</span></th>
                         <th>Records</th>
-                        <th>Message / Error Reason</th>
+                        <th>Message</th>
                         <th>Actions</th>
                     </tr>
                 </thead>
                 <tbody>
                     {% for row in status_rows %}
                         <tr data-device-log-row data-device-id="{{ row.device.id }}" data-search="{{ row.device.name }} {{ row.device.ip }} {{ row.run_name }} {{ row.final_status }} {{ row.message }}">
-                            <td><span class="serial-badge">{{ forloop.counter }}</span></td>
                             <td>
                                 <div class="device-log-device">
                                     <strong>{{ row.device.name }}</strong>
                                 </div>
-                            </td>
-                            <td><span class="ip-address">{{ row.device.ip }}</span></td>
-                            <td>
+                                <details><summary>Details</summary>
+                                <span class="ip-address">{{ row.device.ip }}</span>
                                 <div class="status-flow">
                                     <span class="status-badge is-{{ row.connection_status }}" data-status-field="connection">{{ row.connection_status|title }}</span>
                                     <span class="status-badge is-{{ row.fetch_status }}" data-status-field="fetch">{{ row.fetch_status|title }}</span>
                                     <span class="status-badge is-{{ row.disconnect_status }}" data-status-field="disconnect">{{ row.disconnect_status|title }}</span>
                                 </div>
+                                </details>
                             </td>
                             <td><span class="status-badge status-badge-strong is-{{ row.final_status }}" data-status-field="final">{{ row.final_label }}</span></td>
                             <td>
@@ -174,7 +170,7 @@
                         </tr>
                     {% endfor %}
                     <tr data-device-log-empty hidden>
-                        <td colspan="10">No device-level logs match the search text.</td>
+                        <td colspan="7">No device-level logs match the search text.</td>
                     </tr>
                 </tbody>
             </table>

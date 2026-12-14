@@ -1,5 +1,18 @@
 (() => {
     const alerts = window.appAlerts;
+    const preview = document.getElementById("branch-preview");
+    if (preview) alerts.guardForm(preview, () => alerts.ask({
+        title: "Apply the reviewed branches?", label: "Assign devices",
+        message: `Back up the database and assign ${[...preview.elements].filter(input => input.name.startsWith("branch_") && input.value).length} devices? Employee branches will stay unchanged.`
+    }));
+    const deviceForm = document.querySelector("body.model-device #changelist-form, #device_form");
+    if (deviceForm) alerts.guardForm(deviceForm, () => {
+        const changed = [...deviceForm.querySelectorAll('select[name$="branch"]')].some(
+            select => [...select.options].some(option => option.defaultSelected && option.value && !option.selected)
+        );
+        return changed && alerts.ask({title: "Change device branch?", label: "Save changes",
+            message: "Existing employees and attendance stay linked. Check access for the new branch."});
+    });
     document.querySelectorAll("body.delete-confirmation #content form").forEach(form => {
         if (!form.querySelector("input[name=post][value=yes]")) return;
         alerts.guardForm(form, () => alerts.confirmDelete(

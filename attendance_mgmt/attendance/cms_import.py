@@ -302,5 +302,8 @@ def apply_import(uploads, preview_signature, *, table=None):
              for record_id, row in records.items() if row.incoming != row.previous],
             update_conflicts=True, update_fields=["field_digests"], unique_fields=["table", "record_id"],
         )
+    # Bulk CMS writes bypass model signals. Reconcile once, within this transaction.
+    from .branch_assignments import reconcile
+    reconcile()
     plan.applied = True
     return plan

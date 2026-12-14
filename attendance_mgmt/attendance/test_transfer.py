@@ -73,7 +73,7 @@ class SimulatedTerminal:
         pass
 
 
-class TransferTests(TestCase):
+class TerminalCase(TestCase):
     def setUp(self):
         self.operator = get_user_model().objects.create_superuser(username="operator")
         self.client.force_login(self.operator)
@@ -125,6 +125,8 @@ class TransferTests(TestCase):
             result = self.post("next", id=self.job, item=result["current"])
         return result
 
+
+class TransferTests(TerminalCase):
     def test_copy_and_synchronized_copy(self):
         self.assertContains(self.client.get(reverse("employee_transfer")), "Employee Transfer")
         roster = self.post("connect", device=self.source.pk, source=True)

@@ -156,6 +156,10 @@ def index(request):
     statuses = AutoFetchDeviceStatus.objects.select_related("schedule", "device").order_by("device_name_snapshot")
     logs = AutoFetchDeviceLog.objects.select_related("schedule", "device", "run_log").order_by("-started_at")
     run_logs = AutoFetchLog.objects.select_related("schedule").order_by("-started_at")
+    if hasattr(request, "log_branch"):
+        statuses = statuses.filter(device__branch_id=request.log_branch)
+        logs = logs.filter(device__branch_id=request.log_branch)
+        run_logs = run_logs.none()
     latest_run = run_logs.filter(device_logs__isnull=False).distinct().first() or run_logs.first()
 
     selected_date = request.GET.get("date", "").strip()
@@ -173,6 +177,8 @@ def index(request):
 
     status_by_device_id = {status.device_id: status for status in statuses}
     devices = Device.objects.all().order_by("name")
+    if hasattr(request, "log_branch"):
+        devices = devices.filter(branch_id=request.log_branch)
     status_rows = []
     for device in devices:
         if selected_device and str(device.id) != selected_device:
@@ -213,7 +219,7 @@ def index(request):
             "last_success_at": status.last_success_at if status else None,
             "records_fetched_count": status.records_fetched_count if status else 0,
             "message": status.last_error_message if status and status.last_error_message else ("Waiting for first scheduled run." if not status else ""),
-            "can_retry_again": can_retry_again,
+            "can_retry_again": can_retry_again and not hasattr(request, "log_branch"),
             "is_running": is_running,
         })
 

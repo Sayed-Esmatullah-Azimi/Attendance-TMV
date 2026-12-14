@@ -32,7 +32,32 @@ class Device(models.Model):
 
     @property
     def assignment_label(self):
-        return f"{self.name} ({self.branch if self.branch_id is not None else 'Branch not assigned'})"
+        label = f"{self.name} ({self.branch if self.branch_id is not None else 'Branch not assigned'})"
+        return f"{label} · #{self.pk}" if getattr(self, "duplicate_name", False) else label
+
+class RoleSyncSettings(models.Model):
+    id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)
+    enabled = models.BooleanField("Automatic role synchronization", default=True)
+    outbound = models.BooleanField("Django to device sync", default=True)
+    inbound = models.BooleanField("Device to Django sync", default=True)
+    interval = models.PositiveIntegerField("Synchronization interval (seconds)", default=60,
+                                           validators=[MinValueValidator(1), MaxValueValidator(86400)])
+    retry = models.BooleanField("Automatic retry", default=True)
+    last_success = models.DateTimeField("Last successful synchronization", null=True, editable=False)
+    heartbeat = models.DateTimeField(null=True, editable=False)
+    worker_state = models.CharField(max_length=32, default="Stopped", editable=False)
+
+    class Meta:
+        verbose_name = verbose_name_plural = "Role synchronization"
+        constraints = [models.CheckConstraint(condition=models.Q(id=1), name="single_role_sync_config")]
+
+    @classmethod
+    def current(cls):
+        return cls.objects.get_or_create(pk=1)[0]
+
+    def __str__(self):
+        return "Role synchronization"
+
 
 class GlobalFingerSlotConfiguration(models.Model):
     id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)
@@ -429,12 +454,15 @@ class Employee(models.Model):
 
 
 class TerminalProfile(models.Model):
+    def __str__(self):
+        return f"{self.employee} · {self.user_id} · {self.get_role_display()}"
+
     class Role(models.TextChoices):
         INVALID = "invalid", "Invalid"
         USER = "user", "User"
         ENROLLER = "enroller", "Enroller"
         MANAGER = "manager", "Manager"
-        SUPPERVISOR = "supervisor", "Suppervisor"
+        SUPERVISOR = "supervisor", "Supervisor"
 
     class Verification(models.TextChoices):
         FINGERPRINT = "fingerprint", "Fingerprint"
@@ -449,10 +477,42 @@ class TerminalProfile(models.Model):
     card_number = models.CharField(max_length=64, blank=True)
     password_hash = models.CharField(max_length=255, blank=True, editable=False)
 
+    class Meta:
+        permissions = [
+            ("manage_terminal_roles", "Change employee terminal roles"),
+            ("assign_supervisor", "Manage Supervisor accounts and device administrator privileges"),
+            ("sync_terminal_roles", "Synchronize employee roles on assigned terminals"),
+        ]
+
+
+class TerminalOperator(models.Model):
+    operator = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    profile = models.OneToOneField(TerminalProfile, on_delete=models.PROTECT)
+
+    def __str__(self):
+        return f"{self.operator} · {self.profile.employee}"
+
 
 class ActiveEnrollments(models.Manager):
     def get_queryset(self):
         return super().get_queryset().filter(active=True)
+
+
+class BranchAssignment(models.Model):
+    """Local membership only. Never used for terminal access or synchronization."""
+    employee = models.ForeignKey(Employee, on_delete=models.CASCADE, related_name="branch_assignments")
+    device = models.ForeignKey(Device, on_delete=models.CASCADE, related_name="branch_assignments")
+    active = models.BooleanField(default=True, editable=False)
+    excluded = models.BooleanField(default=False, verbose_name="Exclude from automatic assignment")
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["employee", "device"], name="unique_local_employee_device"),
+            models.CheckConstraint(condition=~models.Q(active=True, excluded=True), name="excluded_device_inactive"),
+        ]
+
+    def __str__(self):
+        return f"{self.employee} · {self.device} #{self.device_id}"
 
 
 class DeviceEnrollment(models.Model):
@@ -466,6 +526,10 @@ class DeviceEnrollment(models.Model):
     verified_pin = models.CharField(max_length=64, blank=True, editable=False)
     verified_uid = models.PositiveBigIntegerField(null=True, editable=False)
     verified_name = models.CharField(max_length=201, blank=True, editable=False)
+    role_import_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, editable=False,
+                                       on_delete=models.SET_NULL, related_name="+")
+    role_import_binding = models.CharField(max_length=128, blank=True, editable=False)
+    role_import_disabled = models.BooleanField(null=True, editable=False)
 
     class Meta:
         ordering = ["device__name", "user_id"]
@@ -479,8 +543,37 @@ class DeviceEnrollment(models.Model):
         ]
 
     @property
+    def registration_status(self):
+        if self.user_id and self.uid and self.verified_pin == self.user_id and self.verified_uid == self.uid:
+            return "Verified"
+        return "Pending Registration" if self.user_id or self.uid else "Assigned"
+
+    @property
     def outside_employee_branch(self):
         return self.device.branch_id != self.employee.branch_id
+
+
+class TerminalRoleEvent(models.Model):
+    source = models.CharField(max_length=8, default="Django")
+    terminal = models.CharField(max_length=64, blank=True)
+    queued = models.BooleanField(default=False)
+    approved_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, related_name="+", on_delete=models.SET_NULL)
+    employee_id = models.PositiveBigIntegerField(db_index=True)
+    device_id = models.PositiveBigIntegerField(null=True)
+    enrollment = models.ForeignKey(DeviceEnrollment, on_delete=models.SET_NULL, null=True, related_name="role_events")
+    identity = models.CharField(max_length=64, blank=True)
+    operator = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True)
+    created = models.DateTimeField(auto_now_add=True)
+    previous_role = models.CharField(max_length=16, blank=True)
+    role = models.CharField(max_length=16)
+    previous_privilege = models.PositiveSmallIntegerField(null=True)
+    privilege = models.PositiveSmallIntegerField(null=True)
+    result = models.CharField(max_length=24)
+    message = models.CharField(max_length=255, blank=True)
+
+    class Meta:
+        ordering = ["-pk"]
+        default_permissions = ("view",)
 
 
 class FingerprintCapture(models.Model):

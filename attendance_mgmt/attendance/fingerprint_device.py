@@ -4,7 +4,7 @@ import socket
 import tempfile
 import time
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from django.conf import settings
@@ -30,7 +30,7 @@ class DeviceStateError(Exception):
 
 
 @contextmanager
-def exclusive_device(device_id):
+def exclusive_device(device_id, *, wait=False):
     # Local SQLite workers share this OS lock. The OS releases it if a worker exits.
     db_name = settings.DATABASES["default"]["NAME"]
     db_identifier = str(db_name)
@@ -47,10 +47,17 @@ def exclusive_device(device_id):
         try:
             if os.name == "nt":
                 import msvcrt
-                msvcrt.locking(lock_file.fileno(), msvcrt.LK_NBLCK, 1)
+                while True:
+                    try:
+                        msvcrt.locking(lock_file.fileno(), msvcrt.LK_NBLCK, 1)
+                        break
+                    except PermissionError:
+                        if not wait:
+                            raise
+                        time.sleep(0.2)
             else:
                 import fcntl
-                fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(lock_file, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
         except (BlockingIOError, PermissionError, OSError) as exc:
             raise DeviceBusy from exc
         yield
@@ -61,6 +68,8 @@ class RosterUser:
     uid: int
     pin: str
     name: str
+    privilege: int = 0
+    card: int = field(default=0, repr=False)
 
 
 class CaptureSocket:
@@ -109,7 +118,7 @@ class PyzkFingerprintAdapter:
         users = self.connection.get_users()
         if len(users) != self.connection.users or self.connection.user_packet_size not in (28, 72):
             raise DeviceStateError
-        return [RosterUser(user.uid, str(user.user_id), user.name) for user in users]
+        return [RosterUser(user.uid, str(user.user_id), user.name, user.privilege, user.card) for user in users]
 
     def can_create(self, pin, name):
         if self.numeric_pin and (
@@ -123,8 +132,8 @@ class PyzkFingerprintAdapter:
             8 if self.numeric_pin else 24
         )
 
-    def register(self, uid, pin, name):
-        self.connection.set_user(uid=uid, user_id=pin, name=name)
+    def register(self, uid, pin, name, privilege=0, card=0):
+        self.connection.set_user(uid=uid, user_id=pin, name=name, privilege=privilege, card=card)
 
     def slot_templates(self, uid):
         # Use the bulk directory parser so the selected template is not altered by

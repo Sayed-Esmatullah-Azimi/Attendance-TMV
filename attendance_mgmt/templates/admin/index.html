@@ -11,6 +11,16 @@
     {% include "admin/app_list.html" with app_list=app_list show_changelinks=True %}
 {% else %}
     <div class="admin-overview">
+        {% if request.user.is_superuser %}
+            <section class="overview-panel">
+                <h2>Employee devices</h2>
+                {% url 'admin:attendance_device_branch_preview' as preview_url %}
+                <a href="{% if preview_url %}{{ preview_url }}{% else %}{% url 'admin:attendance_device_changelist' %}?branch__isnull=True{% endif %}">Assign devices to branches</a>
+                ·
+                <a href="{% url 'admin:attendance_rolesyncsettings_change' 1 %}">Role synchronization</a>
+                · <a href="{% url 'admin:attendance_globalfingerslotconfiguration_changelist' %}">Fingerprint settings</a>
+            </section>
+        {% endif %}
         {% if perms.attendance.view_autofetchlog or perms.attendance.view_autofetchdevicestatus or perms.attendance.view_autofetchschedule %}
             {% auto_fetch_dashboard as auto_fetch %}
             {% if perms.attendance.view_autofetchlog or perms.attendance.view_autofetchdevicestatus %}

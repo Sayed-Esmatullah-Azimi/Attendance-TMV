@@ -1,0 +1,3 @@
+{% for employee in people %}
+    <li><a href="{% url 'employee_details' employee.pk %}">{{ employee|default:"Employee" }} <small>#{{ employee.pk }}</small></a></li>
+{% endfor %}

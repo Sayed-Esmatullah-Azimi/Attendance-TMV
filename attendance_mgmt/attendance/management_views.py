@@ -9,7 +9,7 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
 from django.db import DatabaseError, transaction
 from django.db.models import Exists, OuterRef, Prefetch, Q
-from django.http import Http404
+from django.http import Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -27,6 +27,12 @@ from .forms import (
     DeviceEnrollmentForm, EmployeeForm,
 )
 from .models import Branch, Department, Device, DeviceEnrollment, Employee, FingerprintCapture, FingerprintTemplate
+from . import roles
+from .role_access import scoped_employees
+from .branch_assignments import exclude_pair
+from .models import BranchAssignment
+from .role_sync import can_import, can_write, propagate, reconcile, set_import_policy, sync_role, synchronizing
+from .models import RoleSyncSettings
 
 
 def management_access(*permissions):
@@ -61,6 +67,13 @@ def capture_form_id(request):
 
 def capture_target(request, form):
     device_id = picker_id(request.POST.get("fingerprint_device"))
+    removed = {device.pk for device in form.cleaned_data.get("remove_devices", ())}
+    choices = {device.pk for device in form.cleaned_data.get("add_devices", ())}
+    choices.update(item.device_id for item in form.assignments if item.device_id not in removed)
+    if device_id is None and len(choices) == 1:
+        device_id = next(iter(choices))
+    if choices and device_id not in choices:
+        raise ValidationError("Choose one of the assigned devices for this scan.")
     if device_id is None:
         raise ValidationError("Select a specific terminal before enrolling.")
     branch = form.cleaned_data.get("branch")
@@ -92,6 +105,11 @@ def save_capture_mapping(request, employee, device, pin, capture_id):
         else:
             link.user_id = pin
             link.save(update_fields=["user_id"])
+    return begin_capture(request, link, capture_id)
+
+
+def begin_capture(request, link, capture_id):
+    pin = link.user_id
     attempts = FingerprintCapture.objects.filter(enrollment=link, pin=pin).exclude(
         state__in=(FingerprintCapture.State.SAVED, FingerprintCapture.State.CANCELLED),
     )
@@ -101,6 +119,35 @@ def save_capture_mapping(request, employee, device, pin, capture_id):
     existing = (attempts.filter(state__in=ACTIVE_STATES).order_by("created_at", "pk").first()
                 or attempts.order_by("-verified", "-created_at", "pk").first())
     return existing or FingerprintCapture.objects.create(pk=capture_id, operator=request.user, enrollment=link, pin=pin)
+
+
+@management_access("view_employee", "view_deviceenrollment", "enroll_fingerprint")
+@require_http_methods(["POST"])
+@transaction.atomic
+def enroll_assigned(request, pk, enrollment_pk):
+    row = get_object_or_404(DeviceEnrollment.objects.select_related("employee__terminal_profile", "device"),
+                            pk=enrollment_pk, employee_id=pk)
+    role = roles.role_for(row.employee)
+    if not row.user_id or role == roles.Role.INVALID or (
+        role == roles.Role.SUPERVISOR and not roles.can_sync(request.user, row.device, role)
+    ):
+        raise PermissionDenied
+    return redirect("fingerprint_capture", pk=begin_capture(request, row, uuid4()).pk)
+
+
+def report_registration(request, employee, device_ids):
+    rows = employee.enrollments.filter(device_id__in=device_ids).prefetch_related("role_events")
+    verified = 0
+    for row in rows:
+        roles.describe_assignment(row, roles.role_for(employee))
+        if (row.uid and row.verified_uid == row.uid and row.verified_pin == row.user_id
+                and row.sync_status == "Synchronized" and row.role_event.privilege is not None):
+            verified += 1
+    if verified == len(device_ids):
+        messages.success(request, f"Employee saved. Device registrations verified: {verified}.")
+    else:
+        messages.warning(request, f"Employee saved. Verified {verified} of {len(device_ids)} devices. "
+                                  "Check Assigned devices for any outstanding registrations.")
 
 
 @sensitive_variables("form")
@@ -144,6 +191,9 @@ def edit_record(request, form_class, title, return_url, *, instance=None, initia
                     if device is not None:
                         run = save_capture_mapping(request, record, device, form.cleaned_data["user_id"], capture_id)
                         return redirect("fingerprint_capture", pk=run.pk)
+                    if employee_form and form.cleaned_data.get("add_devices"):
+                        device_ids = [item.pk for item in form.cleaned_data["add_devices"]]
+                        transaction.on_commit(lambda: report_registration(request, record, device_ids), robust=True)
                     return redirect(return_url(record) if callable(return_url) else return_url)
         except ValidationError as exc:
             form.add_error(None, exc)
@@ -151,7 +201,7 @@ def edit_record(request, form_class, title, return_url, *, instance=None, initia
             form.add_error(None, "The record could not be saved. Reload and check for a conflicting edit.")
 
     if isinstance(form, EmployeeForm):
-        main = [form[name] if name != "fingerprint" else None for name in EMPLOYEE_MAIN]
+        main = [form[name] for name in EMPLOYEE_MAIN]
     elif collapse_details:
         main = [form["department_name"]]
         sections = {"Additional details": [name for name in form.fields if name != "department_name"]}
@@ -167,6 +217,10 @@ def edit_record(request, form_class, title, return_url, *, instance=None, initia
         capture_picker = picker_options(request.user, picker_id(form["branch"].value()), form.instance.pk)
     return render(request, template_name, {
         "form": form, "main_fields": main, "sections": expandable,
+        "role_descriptions": {"user": "Normal employee", "supervisor": "Device administrator",
+                              "": "The saved role will stay unchanged."},
+        "credential_fields": [form[name] for name in ("verification_mode", "card_number", "password")]
+        if employee_form else [],
         "record": instance if hasattr(instance, "created_at") else None, "title": title,
         "return_url": return_url(instance) if callable(return_url) else return_url,
         "cancel_url": cancel_url,
@@ -179,9 +233,9 @@ def edit_record(request, form_class, title, return_url, *, instance=None, initia
         "has_verified_fingerprint": bool(employee_form and instance and
             request.user.has_perm("attendance.view_deviceenrollment") and
             FingerprintTemplate.objects.filter(enrollment__employee=instance).exists()),
-        "organization_fields": [form["branch"], form["department"]] if isinstance(form, EmployeeForm) else None,
+        "organization_fields": [form["department"], form["branch"]] if isinstance(form, EmployeeForm) else None,
         "collapse_details": collapse_details,
-        "department_path": department_path(form.department_context) if isinstance(form, EmployeeForm)
+        "department_path": department_path(form.department_context, picker_id(form["branch"].value())) if isinstance(form, EmployeeForm)
         and form.department_context is not None else None,
     })
 
@@ -205,7 +259,7 @@ def edit_branch(request, pk):
                        instance=get_object_or_404(Branch, pk=pk))
 
 
-def department_tree(departments, selected):
+def department_tree(departments, selected, members):
     children = defaultdict(list)
     by_id = {item.pk: item for item in departments}
     for item in departments:
@@ -224,7 +278,8 @@ def department_tree(departments, selected):
             item, siblings, ancestors = stack.pop()
             if remaining.pop(item.pk, None) is None:
                 continue
-            node = {"department": item, "children": [], "open": item.pk in expanded}
+            node = {"department": item, "children": [], "open": item.pk in expanded,
+                    "employees": members.get(item.pk, [])}
             if item == selected:
                 for ancestor in ancestors:
                     ancestor["open"] = True
@@ -233,12 +288,14 @@ def department_tree(departments, selected):
     return nodes
 
 
-def department_path(department):
+def department_path(department, branch_id=None):
     path = []
     seen = set()
     current = department
     while current is not None and current.pk not in seen:
         seen.add(current.pk)
+        if branch_id and current.branch_id not in (None, branch_id):
+            break
         path.append(current.department_name)
         current = Department.objects.filter(pk=current.parent_department_id).first() if current.parent_department_id is not None else None
     return " / ".join(reversed(path))
@@ -265,32 +322,51 @@ def departments(request):
         grouped[item.branch_id if item.branch_id in branch_ids else None].append(item)
     selected = next((item for item in items if str(item.pk) == request.GET.get("department")), None)
     selected_branch = next((branch for branch in branch_list if str(branch.pk) == request.GET.get("branch")), None)
-    if selected:
+    if selected and selected.branch_id is not None:
         selected_branch = next((branch for branch in branch_list if branch.pk == selected.branch_id), None)
-    groups = [
-        {"branch": branch, "nodes": department_tree(grouped[branch.pk], selected),
-         "open": branch == selected_branch or (selected is not None and selected.branch_id == branch.pk)}
-        for branch in branch_list
-    ]
-    if grouped[None]:
-        groups.append({"nodes": department_tree(grouped[None], selected),
-                       "open": selected is not None and selected.branch_id not in branch_ids})
+    members = defaultdict(lambda: defaultdict(list))
+    if request.user.has_perm("attendance.view_employee"):
+        employees = Employee.objects.only("first_name", "last_name", "branch", "department")
+        for employee in scoped_employees(request.user, employees).order_by("first_name", "last_name", "pk"):
+            home = employee.branch_id if employee.branch_id in branch_ids else None
+            members[home][employee.department_id].append(employee)
+    groups = []
+    shared = [item for item in grouped[None] if item.branch_id is None]
+    for branch in [*branch_list, None]:
+        key = branch.pk if branch else None
+        if not branch and not (grouped[None] or members[None]):
+            continue
+        units = grouped[key] + shared if branch else grouped[None]
+        visible = {item.pk for item in units}
+        other = [person for dept, people in members[key].items() if dept not in visible for person in people]
+        active = branch == selected_branch and (branch is not None or selected is not None)
+        groups.append({"branch": branch, "open": active, "other": other,
+                       "nodes": department_tree(units, selected if active else None, members[key])})
     return render(request, "management/departments.html", {
         "groups": groups, "selected": selected, "selected_branch": selected_branch,
-        "selected_path": department_path(selected),
+        "selected_path": department_path(selected, selected_branch.pk if selected_branch else None),
     })
+
+
+def shared_branch(request, department):
+    if department and department.branch_id is None and "branch" in request.GET:
+        return get_object_or_404(Branch, pk=picker_id(request.GET["branch"]))
+    return None
 
 
 @management_access("view_department", "add_department")
 @require_http_methods(["GET", "POST"])
 def add_department(request, parent_pk=None, branch_pk=None):
     parent = get_object_or_404(Department, pk=parent_pk) if parent_pk is not None else None
-    branch = get_object_or_404(Branch, pk=branch_pk) if branch_pk is not None else None
+    branch = get_object_or_404(Branch, pk=branch_pk) if branch_pk is not None else shared_branch(request, parent)
+    location = tree_url(parent)
+    if parent and branch:
+        location += f"&branch={branch.pk}"
     return edit_record(request, DepartmentForm, "Add Subdepartment" if parent else "Add Department",
-                       tree_url(parent) if parent else tree_url, collapse_details=True,
-                       cancel_url=tree_url(parent) if parent else branch_tree_url(branch_pk),
+                       location if parent else tree_url, collapse_details=True,
+                       cancel_url=location if parent else branch_tree_url(branch_pk),
                        scoped=parent is not None or branch is not None,
-                       fixed_parent=parent_pk, fixed_branch=parent.branch_id if parent else branch_pk,
+                       fixed_parent=parent_pk, fixed_branch=branch.pk if branch else (parent.branch_id if parent else None),
                        can_view_employees=request.user.has_perm("attendance.view_employee"))
 
 
@@ -305,9 +381,21 @@ def edit_department(request, pk):
 @management_access("view_employee")
 @require_http_methods(["GET"])
 def employees(request):
-    results = Employee.objects.select_related("branch", "department")
+    results = scoped_employees(request.user, Employee.objects.select_related("branch", "department"))
     can_view_assignments = request.user.has_perm("attendance.view_deviceenrollment")
     devices = Device.objects.select_related("branch").order_by("name", "pk") if can_view_assignments else None
+    branches = Branch.objects.all()
+    departments = Department.objects.all()
+    assignments = DeviceEnrollment.objects.select_related("device__branch")
+    local = BranchAssignment.objects.filter(active=True).select_related("device__branch")
+    if hasattr(request, "terminal_unit"):
+        unit = request.terminal_unit
+        branches = branches.filter(pk=unit.branch_id)
+        departments = departments.filter(pk=unit.department_id)
+        assignments = assignments.filter(device__branch_id=unit.branch_id)
+        local = local.filter(device__branch_id=unit.branch_id)
+        if can_view_assignments:
+            devices = devices.filter(branch_id=unit.branch_id)
     query = request.GET.get("q", "").strip()
     filters = {
         name: value for name in ("branch", "department", "device")
@@ -320,18 +408,16 @@ def employees(request):
     results = results.filter(**{f"{name}_id": value for name, value in filters.items() if name != "device"})
     if can_view_assignments:
         if "device" in filters:
-            results = results.filter(Exists(DeviceEnrollment.objects.filter(
-                employee_id=OuterRef("pk"), device_id=filters["device"],
-            )))
+            pair = {"employee_id": OuterRef("pk"), "device_id": filters["device"]}
+            results = results.filter(Exists(assignments.filter(**pair)) | Exists(local.filter(**pair)))
         results = results.prefetch_related(Prefetch(
-            "enrollments", queryset=DeviceEnrollment.objects.select_related("device__branch")
-            .order_by("device__name", "device_id"), to_attr="assigned_enrollments",
-        ))
+            "enrollments", queryset=assignments.order_by("device__name", "device_id"), to_attr="assigned_enrollments",
+        ), Prefetch("branch_assignments", queryset=local.order_by("device__name", "device_id"), to_attr="local_devices"))
     parameters = request.GET.copy()
     parameters.pop("page", None)
     return render(request, "management/employees.html", {
         "page": Paginator(results, 25).get_page(request.GET.get("page")),
-        "branches": Branch.objects.all(), "departments": Department.objects.all(),
+        "branches": branches, "departments": departments,
         "devices": devices, "can_view_assignments": can_view_assignments,
         "filters": filters, "q": query, "query_string": parameters.urlencode(),
     })
@@ -365,8 +451,10 @@ def add_employee(request, department_pk=None):
         if not request.user.has_perm("attendance.view_department"):
             raise PermissionDenied
         department = get_object_or_404(Department.objects.select_related("branch"), pk=department_pk)
+    context = shared_branch(request, department)
+    location = tree_url(department) + (f"&branch={context.pk}" if context else "")
     return edit_record(request, EmployeeForm, "Add employee",
-                       (lambda record: tree_url(department)) if department is not None else employee_url,
+                       (lambda record: location) if department is not None else employee_url, branch_context=context,
                        sections=EMPLOYEE_SECTIONS, user=request.user, department_context=department)
 
 
@@ -392,11 +480,53 @@ def employee_details(request, pk):
             for name in names
         ]
     can_view_enrollment = request.user.has_perm("attendance.view_deviceenrollment")
-    enrollments = employee.enrollments.select_related("device__branch").prefetch_related(Prefetch(
+    role = roles.role_for(employee)
+    assignments = employee.enrollments.select_related("device__branch")
+    local = employee.branch_assignments.filter(active=True).select_related("device__branch")
+    if hasattr(request, "terminal_unit"):
+        assignments = assignments.filter(device__branch_id=request.terminal_unit.branch_id)
+        local = local.filter(device__branch_id=request.terminal_unit.branch_id)
+    enrollments = assignments.prefetch_related("role_events", Prefetch(
         "fingerprints", queryset=FingerprintTemplate.objects.defer("ciphertext").order_by("slot"),
-    )) if can_view_enrollment else None
+    )) if can_view_enrollment else []
+    config = RoleSyncSettings.current() if can_view_enrollment else None
+    for row in enrollments:
+        row.employee = employee
+        roles.describe_assignment(row, role)
+        if synchronizing(row.device_id):
+            row.sync_status = "Synchronizing"
+        row.can_sync = bool((row.uid or (row.role_event and row.role_event.queued))
+                            and row.user_id and can_write(request.user, row, role)
+                            and role != roles.Role.INVALID)
+        row.can_enroll = bool(row.user_id and request.user.has_perm("attendance.enroll_fingerprint")
+                              and role != roles.Role.INVALID and (role != roles.Role.SUPERVISOR
+                                                                 or roles.can_sync(request.user, row.device, role)))
+        row.can_import = row.can_sync and config.inbound and can_import(request.user, row)
+        row.can_export = row.can_sync and config.outbound and (
+            row.actual_privilege != 14 or request.user.has_perm("attendance.assign_supervisor")
+        )
+        row.can_resolve = row.role_status == "Conflict" and (row.can_import or row.can_export)
+        row.can_propagate = row.can_import and config.outbound and any(
+            peer.device_id != row.device_id and peer.uid and peer.user_id
+            and can_write(request.user, peer, roles.Role.SUPERVISOR) for peer in enrollments
+        )
+    revision = max((row.role_event.pk for row in enrollments if row.role_event), default=0)
+    if any(row.sync_status == "Synchronizing" for row in enrollments):
+        revision = f"{revision}-busy"
+    if request.GET.get("role_revision"):
+        return JsonResponse({"revision": revision})
+    events = ()
+    if can_view_enrollment and request.user.has_perm("attendance.view_terminalroleevent"):
+        history = roles.TerminalRoleEvent.objects.filter(employee_id=employee.pk)
+        if hasattr(request, "terminal_unit"):
+            history = history.filter(enrollment__in=assignments)
+        events = history.select_related("operator", "approved_by")[:50]
     return render(request, "management/employee_details.html", {
+        "role_label": roles.Role(role).label, "role_description": roles.DESCRIPTIONS[role],
+        "role_revision": revision,
+        "role_history": events, "can_sync": any(row.can_sync for row in enrollments),
         "employee": employee, "sections": sections, "enrollments": enrollments,
+        "local_devices": local.order_by("device__name", "device_id") if can_view_enrollment else [],
         "profile": getattr(employee, "terminal_profile", None),
         "has_verified_fingerprint": can_view_enrollment and FingerprintTemplate.objects.filter(
             enrollment__employee=employee,
@@ -411,10 +541,63 @@ def employee_details(request, pk):
     })
 
 
+@management_access("view_employee", "view_deviceenrollment", "sync_terminal_roles")
+@require_http_methods(["POST"])
+def sync_employee_role(request, pk):
+    employee = get_object_or_404(Employee, pk=pk)
+    role = roles.role_for(employee)
+    if request.POST.get("role") != role:
+        messages.error(request, "The role changed. Check the employee and try again.")
+        return redirect("employee_details", pk=pk)
+    selected = {picker_id(value) for value in request.POST.getlist("enrollments")}
+    action = request.POST.get("decision", "")
+    assignments = employee.enrollments.select_related("employee__terminal_profile", "device")
+    config = RoleSyncSettings.current()
+    if not selected and not action:
+        grouped = defaultdict(list)
+        for row in assignments.prefetch_related("role_events"):
+            roles.describe_assignment(row, role)
+            if ((row.uid or (row.role_event and row.role_event.queued)) and row.user_id
+                    and role != roles.Role.INVALID and can_write(request.user, row, role)):
+                grouped[row.device_id].append(row)
+        if not grouped:
+            raise PermissionDenied
+        events = []
+        for rows in grouped.values():
+            events.extend(reconcile(rows[0].device, rows, config=config))
+        verified = sum(event.result in ("Synchronized", "Local Only") for event in events)
+        notify = messages.success if verified == len(events) else messages.warning
+        notify(request, f"Verified {verified} of {len(events)} assignments. See Assigned devices for details.")
+        return redirect("employee_details", pk=pk)
+    rows = list(assignments.filter(pk__in=selected))
+    event_id = picker_id(request.POST.get("event"))
+    if (not selected or len(rows) != len(selected) or action not in ("", "django", "device", "trust", "revoke")
+            or (action and (len(rows) != 1 or not event_id))
+            or any(not row.uid or not can_write(request.user, row, role) for row in rows)):
+        raise PermissionDenied
+    if action in ("trust", "revoke"):
+        set_import_policy(request.user, rows[0], action == "trust", event_id)
+        messages.success(request, "Device import policy updated.")
+        return redirect("employee_details", pk=pk)
+    if action == "device" and (not config.inbound or not can_import(request.user, rows[0])):
+        raise PermissionDenied
+    if action == "django" and not config.outbound:
+        raise PermissionDenied
+    for row in rows:
+        event = sync_role(request.user, row, decision=action, event_id=event_id)
+        if action == "device" and config.outbound and request.POST.get("propagate") == "yes":
+            propagate(request.user, row, event)
+        notify = messages.success if event.result == "Synchronized" else messages.warning
+        notify(request, f"{row.device.name}: {event.result}. {event.message}")
+    return redirect("employee_details", pk=pk)
+
+
 @management_access("view_employee", "view_deviceenrollment", "add_deviceenrollment")
 @require_http_methods(["GET", "POST"])
 def add_enrollment(request, pk):
     employee = get_object_or_404(Employee.objects.select_related("branch"), pk=pk)
+    if roles.role_for(employee) == roles.Role.SUPERVISOR and not request.user.has_perm("attendance.assign_supervisor"):
+        raise PermissionDenied
     return edit_record(request, DeviceEnrollmentForm, f"Link terminal for {employee}", employee_details_url(request, employee),
                        instance=DeviceEnrollment(employee=employee), user=request.user,
                        template_name="management/link_terminal.html")
@@ -425,6 +608,8 @@ def add_enrollment(request, pk):
 def edit_enrollment(request, pk, enrollment_pk):
     assignment = get_object_or_404(DeviceEnrollment.objects.select_related("employee"),
                                    pk=enrollment_pk, employee_id=pk)
+    if roles.role_for(assignment.employee) == roles.Role.SUPERVISOR and not request.user.has_perm("attendance.assign_supervisor"):
+        raise PermissionDenied
     return edit_record(request, DeviceEnrollmentForm, f"Edit terminal PIN for {assignment.employee}",
                        employee_details_url(request, assignment.employee), instance=assignment, user=request.user)
 
@@ -485,12 +670,17 @@ def delete_record(request, pk, model, enrollment_pk=None):
         else:
             cancel_url = success_url = reverse("branches") if model is Branch else "/"
 
+    employee = record.employee if model is DeviceEnrollment else record if model is Employee else None
+    if employee and roles.role_for(employee) == roles.Role.SUPERVISOR and not request.user.has_perm("attendance.assign_supervisor"):
+        raise PermissionDenied
     blocked = deletion_dependencies(record)
     if request.method == "POST":
         try:
             with transaction.atomic():
                 blocked = deletion_dependencies(record)
                 if not blocked:
+                    if model is DeviceEnrollment:
+                        exclude_pair(record.employee_id, record.device_id)
                     record.delete()
         except DatabaseError:
             blocked = ["The record or its dependencies changed. Review the record and try again."]
@@ -506,9 +696,13 @@ def delete_record(request, pk, model, enrollment_pk=None):
 @require_http_methods(["GET"])
 def device_employees(request, pk):
     device = get_object_or_404(Device.objects.select_related("branch"), pk=pk)
-    assigned = Employee.objects.filter(enrollments__device=device, enrollments__active=True).select_related(
-        "branch", "department",
-    ).distinct()
+    registrations = device.enrollments.all()
+    local = device.branch_assignments.filter(active=True)
+    assigned = scoped_employees(request.user, Employee.objects.filter(
+        Q(pk__in=registrations.values("employee_id")) | Q(pk__in=local.values("employee_id"))
+    )).select_related("branch", "department").prefetch_related(
+        Prefetch("enrollments", queryset=registrations, to_attr="registrations")
+    )
     return render(request, "management/device_employees.html", {"device": device, "employees": assigned})
 
 

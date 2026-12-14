@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 import hmac
 import os
 
@@ -12,6 +13,7 @@ from .fingerprint_device import (
 )
 from .fingerprint_slots import FINGERS, slot_mapping
 from .models import DeviceEnrollment, FingerprintCapture, FingerprintTemplate
+from . import roles
 
 
 State = FingerprintCapture.State
@@ -57,13 +59,26 @@ def template_key():
     return config.material
 
 
+@dataclass
+class Registration:
+    enrollment: DeviceEnrollment
+    pin: str
+    planned_uid: int | None = None
+    registered: bool = False
+
+
 def update(run, **values):
-    FingerprintCapture.objects.filter(pk=run.pk).update(**values)
+    if not isinstance(run, Registration):
+        FingerprintCapture.objects.filter(pk=run.pk).update(**values)
     for name, value in values.items():
         setattr(run, name, value)
 
 
 def cancelled(run):
+    if isinstance(run, Registration):
+        return not DeviceEnrollment.objects.filter(pk=run.enrollment.pk, user_id=run.pin, uid=None,
+                                                    employee_id=run.enrollment.employee_id,
+                                                    device_id=run.enrollment.device_id).exists()
     return FingerprintCapture.objects.filter(pk=run.pk, cancel_requested=True).exists()
 
 
@@ -72,11 +87,34 @@ def pin_key(pin):
 
 
 @sensitive_variables()
-def verified_user(run, adapter, allow_create, confirm_owner=False):
+def verified_user(run, adapter, allow_create, confirm_owner=False, operator=None):
     enrollment = run.enrollment
+    operator = operator or run.operator
+    role = roles.role_for(enrollment.employee)
+    privilege = roles.PRIVILEGE.get(role)
+    if privilege is None:
+        raise EnrollmentProblem(roles.DISABLED)
+    if role == roles.Role.SUPERVISOR and not roles.can_sync(operator, enrollment.device, role):
+        raise EnrollmentProblem("Supervisor registration requires explicit administrator and role sync permissions.")
     if enrollment.user_id != run.pin:
         raise EnrollmentProblem("The assigned User ID changed. Reopen enrollment from the employee page.")
     pin = run.pin
+    peer_pins = DeviceEnrollment.objects.filter(device_id=enrollment.device_id).exclude(
+        pk=enrollment.pk,
+    ).values_list("user_id", flat=True)
+    if any(other and pin_key(other) == pin_key(pin) for other in peer_pins):
+        raise EnrollmentProblem("Another assignment uses the same device user ID. Review the employee records.")
+    serial = ""
+    if hasattr(adapter, "connection") and hasattr(adapter.connection, "get_serialnumber"):
+        from .transfer_devices import terminal_identity
+
+        try:
+            serial = terminal_identity(adapter.connection)
+        except Exception as error:
+            raise EnrollmentProblem("Cannot verify terminal identity. Check the device and retry.") from error
+        known = roles.terminal_binding(enrollment.device_id)
+        if known and serial != known:
+            raise EnrollmentProblem("Terminal serial changed. Check the device before registering.")
     roster = adapter.roster()
     matching = [user for user in roster if pin_key(user.pin) == pin_key(pin)]
     if len(matching) > 1 or (matching and matching[0].pin != pin):
@@ -103,7 +141,11 @@ def verified_user(run, adapter, allow_create, confirm_owner=False):
         if not adapter.can_create(pin, name):
             raise EnrollmentProblem("This terminal cannot store the User ID or name exactly as entered.")
         used = {user.uid for user in roster}
+        used.update(DeviceEnrollment.objects.filter(device_id=enrollment.device_id, uid__isnull=False)
+                    .exclude(pk=enrollment.pk).values_list("uid", flat=True))
         uid = run.planned_uid or max(used, default=0) + 1
+        if not run.planned_uid and uid > 65535:
+            uid = next((number for number in range(1, 65536) if number not in used), 0)
         if uid in used or not 0 < uid <= 65535 or DeviceEnrollment.objects.filter(
             device_id=enrollment.device_id, uid=uid,
         ).exclude(pk=enrollment.pk).exists():
@@ -111,7 +153,21 @@ def verified_user(run, adapter, allow_create, confirm_owner=False):
         update(run, planned_uid=uid)
         if cancelled(run):
             raise CaptureCancelled
-        adapter.register(uid, pin, name)
+        local = getattr(enrollment.employee, "terminal_profile", None)
+        card = 0
+        if local and local.verification_mode == "card":
+            value = local.card_number
+            if not value.isascii() or not value.isdecimal() or not 0 < int(value) < 2**32:
+                raise EnrollmentProblem("Card verification requires a supported numeric card number.")
+            card = int(value)
+            if any(person.card == card for person in roster):
+                raise EnrollmentProblem("This card is already registered to a terminal user.")
+        if card:
+            adapter.register(uid, pin, name, privilege=privilege, card=card)
+        elif privilege:
+            adapter.register(uid, pin, name, privilege=privilege)
+        else:
+            adapter.register(uid, pin, name)
         roster = adapter.roster()
         exact = [item for item in roster if pin_key(item.pin) == pin_key(pin)]
         if len(exact) != 1 or exact[0].pin != pin or exact[0].uid != uid or exact[0].name != name:
@@ -120,12 +176,26 @@ def verified_user(run, adapter, allow_create, confirm_owner=False):
             raise EnrollmentProblem("The terminal returned a duplicate internal UID. Review its roster.")
         user = exact[0]
 
+    local = getattr(enrollment.employee, "terminal_profile", None)
+    if local and local.verification_mode == "card" and run.planned_uid == user.uid:
+        if not local.card_number.isdecimal() or not user.card or user.card != int(local.card_number):
+            raise EnrollmentProblem("The terminal did not confirm card registration. Review the terminal.")
+    result = roles.verified_status(role, user.privilege)
+    if result == "Privilege Mismatch":
+        message = f"Privilege Mismatch: expected {privilege}, received {user.privilege}. Review employee details."
+        roles.audit(operator, enrollment.employee_id, enrollment, role, result,
+                    actual=user.privilege, message=message)
+        raise EnrollmentProblem(message)
     with transaction.atomic():
         rows = DeviceEnrollment.objects.filter(pk=enrollment.pk, user_id=pin, uid=enrollment.uid).update(
             uid=user.uid, verified_uid=user.uid, verified_pin=pin, verified_name=user.name,
         )
         if rows != 1:
             raise EnrollmentProblem("The local assignment changed. Reopen enrollment from the employee page.")
+        enrollment.uid = user.uid
+        roles.audit(operator, enrollment.employee_id, enrollment, role, result,
+                    before=user.privilege if matching else None, actual=user.privilege,
+                    terminal=serial, message="Terminal enrollment readback.")
         update(run, registered=True)
     return user.uid
 
@@ -183,7 +253,7 @@ def verify_and_store(run, device, uid, cipher, digest_key, manual=False):
                message="Local saving failed. Read and save the same slot again without asking for a rescan.")
 
 
-def capture_operation(run, action, finger="", replace=False, confirm_owner=False):
+def capture_operation(run, action, finger="", replace=False, confirm_owner=False, operator=None):
     device = run.enrollment.device
     try:
         with exclusive_device(device.pk):
@@ -191,7 +261,7 @@ def capture_operation(run, action, finger="", replace=False, confirm_owner=False
                 return "This enrollment is no longer active."
             if terminal_attempts(device.pk).exclude(pk=run.pk).exists():
                 return DEVICE_BUSY
-            return _capture_operation(run, device, action, finger, replace, confirm_owner)
+            return _capture_operation(run, device, action, finger, replace, confirm_owner, operator or run.operator)
     except DeviceBusy:
         return DEVICE_BUSY
 
@@ -226,8 +296,10 @@ def cancel_operation(run):
 
 
 @sensitive_variables()
-def _capture_operation(run, device, action, finger, replace, confirm_owner):
+def _capture_operation(run, device, action, finger, replace, confirm_owner, operator):
     run.refresh_from_db()
+    if roles.role_for(run.enrollment.employee) == roles.Role.INVALID:
+        return roles.DISABLED
     if run.state in (State.SAVED, State.CANCELLED):
         return "This attempt has already finished. Open enrollment from the employee page to start another."
     if action not in ("start", "manual", "read"):
@@ -272,7 +344,7 @@ def _capture_operation(run, device, action, finger, replace, confirm_owner):
             if not adapter.restore_verification():
                 raise EnrollmentProblem(RECOVERY_REQUIRED)
             needs_recovery = False
-        uid = verified_user(run, adapter, allow_create=action != "read", confirm_owner=confirm_owner)
+        uid = verified_user(run, adapter, allow_create=action != "read", confirm_owner=confirm_owner, operator=operator)
         if cancelled(run):
             raise CaptureCancelled
         if action == "read":

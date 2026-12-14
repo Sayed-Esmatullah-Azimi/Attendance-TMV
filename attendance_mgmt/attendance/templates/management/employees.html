@@ -4,7 +4,7 @@
 <div class="page-header">
     <h2 class="page-title">Employees</h2>
     <div class="management-actions">
-        {% if perms.attendance.import_cms %}<a class="btn btn-secondary" href="{% url 'table_csv_import' 'employees' %}">Import CSV</a>{% endif %}
+        {% if perms.attendance.import_cms and not request.terminal_unit %}<a class="btn btn-secondary" href="{% url 'table_csv_import' 'employees' %}">Import CSV</a>{% endif %}
         {% if perms.attendance.add_employee %}<a class="btn btn-success" href="{% url 'add_employee' %}">Add Employee</a>{% endif %}
     </div>
 </div>
@@ -44,22 +44,24 @@
         {% for employee in page %}
         <tr>
             <td>{{ employee.pk }}</td>
-            <td><a href="{% url 'employee_details' employee.pk %}?return_to={{ request.get_full_path|urlencode:'' }}">{{ employee }}</a>
-                {% if perms.attendance.view_employeetransfer %}<a class="btn btn-secondary btn-sm" href="{% url 'employee_transfer' %}?employee={{ employee.pk }}">Transfer</a>{% endif %}</td>
+            <td><a href="{% url 'employee_details' employee.pk %}?return_to={{ request.get_full_path|urlencode:'' }}">{{ employee }}</a></td>
             <td>{{ employee.branch|default_if_none:"Not assigned" }}</td><td>{{ employee.department|default_if_none:"Not assigned" }}</td>
             {% if can_view_assignments %}
                 <td>
                     {% regroup employee.assigned_enrollments by device as assignments %}
                     {% for assignment in assignments %}
                         <div>{{ assignment.grouper.assignment_label }}{% if assignment.grouper.branch_id != employee.branch_id %} <small>Branch mismatch</small>{% endif %}</div>
-                    {% empty %}Not assigned{% endfor %}
+                    {% endfor %}
+                    {% for item in employee.local_devices %}
+                        <div>{{ item.device.name }} #{{ item.device_id }} <small>Assigned</small></div>
+                    {% empty %}{% if not assignments %}Not assigned{% endif %}{% endfor %}
                 </td>
             {% endif %}
             <td>{{ employee.position|default:"—" }}</td><td>{{ employee.employment_status|default:"—" }}</td>
             {% if perms.attendance.change_employee or perms.attendance.delete_employee %}
                 <td><div class="row-actions">
-                    {% if perms.attendance.change_employee %}<a href="{% url 'edit_employee' employee.pk %}?return_to={{ request.get_full_path|urlencode:'' }}">Edit employee</a>{% endif %}
-                    {% if perms.attendance.delete_employee %}<a class="row-danger" href="{% url 'delete_employee' employee.pk %}?return_to={{ request.get_full_path|urlencode:'' }}">Delete employee</a>{% endif %}
+                    {% if perms.attendance.change_employee %}<a class="row-edit" href="{% url 'edit_employee' employee.pk %}?return_to={{ request.get_full_path|urlencode:'' }}">Edit employee</a>{% endif %}
+                    {% if perms.attendance.delete_employee and not request.terminal_unit %}<a class="row-danger" href="{% url 'delete_employee' employee.pk %}?return_to={{ request.get_full_path|urlencode:'' }}">Delete employee</a>{% endif %}
                 </div></td>
             {% endif %}
         </tr>

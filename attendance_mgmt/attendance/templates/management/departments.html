@@ -5,22 +5,24 @@
     <h2 class="page-title">Departments</h2>
     <div class="management-actions">
         {% if perms.attendance.import_cms %}<a class="btn btn-secondary" href="{% url 'table_csv_import' 'departments' %}">Import CSV</a>{% endif %}
-        {% if perms.attendance.add_department and not groups %}<a class="btn btn-success" href="{% url 'add_department' %}">Add Department</a>{% endif %}
+        {% if perms.attendance.add_department and not selected_branch %}<a class="btn btn-success" href="{% url 'add_department' %}">Add Department</a>{% endif %}
     </div>
 </div>
-<section class="panel-card management-panel department-workspace">
+<section class="panel-card management-panel department-workspace" aria-label="Departments by branch">
     {% if selected %}
         <div class="department-selection" aria-label="Actions for {{ selected }}">
-            <div><p class="muted-copy">{{ selected_branch|default_if_none:"No branch assigned" }}</p><h3>{{ selected_path }}</h3></div>
+            <div><p class="muted-copy">{{ selected_branch|default_if_none:"Shared departments" }}</p><h3>{{ selected_path }}</h3>
+                {% if not selected.branch_id %}<small>Editing this shared department affects all branches.</small>{% endif %}
+            </div>
             <div class="management-actions">
             {% if perms.attendance.add_department %}
-                <a class="btn btn-secondary" href="{% url 'add_child_department' selected.pk %}">Add Subdepartment</a>
+                <a class="btn btn-secondary" href="{% url 'add_child_department' selected.pk %}{% if not selected.branch_id and selected_branch %}?branch={{ selected_branch.pk }}{% endif %}">Add Subdepartment</a>
             {% endif %}
             {% if perms.attendance.view_employee and perms.attendance.add_employee %}
-                <a class="btn btn-success" href="{% url 'add_department_employee' selected.pk %}">Add Employee</a>
+                <a class="btn btn-success" href="{% url 'add_department_employee' selected.pk %}{% if not selected.branch_id and selected_branch %}?branch={{ selected_branch.pk }}{% endif %}">Add Employee</a>
             {% endif %}
             {% if perms.attendance.change_department %}
-                <a class="btn btn-secondary" href="{% url 'edit_department' selected.pk %}">Edit Department</a>
+                <a class="btn row-edit" href="{% url 'edit_department' selected.pk %}">Edit Department</a>
             {% endif %}
             {% if perms.attendance.delete_department %}<a class="row-danger" href="{% url 'delete_department' selected.pk %}">Delete department</a>{% endif %}
             </div>
@@ -42,13 +44,18 @@
                     {% if group.branch %}
                         <a href="?branch={{ group.branch.pk }}"{% if not selected and selected_branch == group.branch %} aria-current="true"{% endif %}>{{ group.branch }}</a>
                     {% else %}
-                        No branch assigned
+                        Shared departments · No branch assigned
                     {% endif %}
                 </summary>
                 {% if group.nodes %}
                     <ul>{% for node in group.nodes %}{% include "management/department_node.html" %}{% endfor %}</ul>
                 {% else %}
                     <p>No departments at this branch.</p>
+                {% endif %}
+                {% if group.other %}
+                    <details><summary>Missing or mismatched department ({{ group.other|length }})</summary>
+                        <ul>{% include "management/tree_employees.html" with people=group.other %}</ul>
+                    </details>
                 {% endif %}
             </details>
         {% empty %}

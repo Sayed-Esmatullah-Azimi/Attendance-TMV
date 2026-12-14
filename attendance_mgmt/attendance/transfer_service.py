@@ -3,8 +3,8 @@ from collections import Counter
 
 from django.db import transaction
 from django.utils import timezone
-from zk import const
 
+from . import roles
 from .fingerprint_config import template_context
 from .fingerprint_service import EnrollmentProblem, pin_key, template_key
 from .models import DeviceEnrollment, EmployeeTransfer, FingerprintTemplate, TransferItem
@@ -39,14 +39,19 @@ def check_access(user, operation):
     return operation in ("move", "copy") and user.has_perm(f"attendance.{operation}_employees")
 
 
-def check_privilege(operator, job, user, source):
-    if user.privilege and not operator.has_perm("attendance.transfer_privileged"):
+def check_privilege(operator, job, user, source, role):
+    if user.privilege and not operator.has_perms(("attendance.transfer_privileged", "attendance.assign_supervisor")):
         raise Conflict("Privileged account transfer requires separate authorization.")
+    if roles.PRIVILEGE.get(role) is None:
+        raise Unsupported(roles.DISABLED)
+    if user.privilege not in roles.PRIVILEGE.values():
+        raise Unsupported("Unsupported terminal privilege. No conversion will be performed.")
+    if user.privilege != roles.PRIVILEGE[role]:
+        raise Conflict("Privilege Mismatch. Verify the application role and synchronize the source first.")
     if job.operation == "move":
         if user.uid > 32767:
             raise Unsupported("pyzk cannot safely remove this UID.")
-        if user.privilege and not any(other.uid != user.uid and other.privilege == const.USER_ADMIN
-                                      for other in source.users):
+        if roles.last_admin(source, user):
             raise Conflict("Cannot remove the last terminal administrator.")
 
 
@@ -112,6 +117,8 @@ def check_target(target, item, user, slots, cipher):
     if existing:
         if not item.writing and (not row or target.owner(row).uid != existing.uid):
             raise Conflict("Destination PIN has no matching verified employee.")
+        if existing.privilege != user.privilege:
+            raise Conflict("Privilege Mismatch on destination. Review Sync Role before transferring.")
         if profile(existing) != profile(user):
             raise Conflict("Destination PIN has different profile or credentials.")
         uid = existing.uid
@@ -160,7 +167,7 @@ def plan(operator, job, item, source, target):
         raise Conflict("Duplicate source card. Resolve ownership before transferring.")
     if job.operation == "move" and getattr(source.connection, "faces", 0) > 0:
         raise Unsupported("Cannot verify face credential ownership on this terminal. Use Copy.")
-    check_privilege(operator, job, user, source)
+    check_privilege(operator, job, user, source, roles.role_for(assignment.employee))
     slots, cipher = mapped_templates(source, target, assignment, user)
     stamp = signature(item, user, slots, source, target)
     if item.signature and stamp != item.signature:
@@ -229,7 +236,8 @@ def preview(operator, source, target, operation, keys, identities):
 
 
 @transaction.atomic
-def persist(target, item, row, user, slots, cipher):
+def persist(target, item, row, user, slots, cipher, operator):
+    previous = user.privilege if row and row.verified_uid is not None else None
     if row:
         row = DeviceEnrollment.objects.get(pk=row.pk, device=target.device, employee_id=item.employee_id,
                                            uid=row.uid, user_id=row.user_id)
@@ -242,6 +250,11 @@ def persist(target, item, row, user, slots, cipher):
     row.user_id = row.verified_pin = item.pin
     row.verified_name = user.name
     row.save()
+    role = roles.role_for(row.employee)
+    if roles.PRIVILEGE.get(role) != user.privilege:
+        raise Conflict("The employee role changed. Verify the destination before continuing.")
+    roles.audit(operator, item.employee_id, row, role, roles.verified_status(role, user.privilege),
+                before=previous, actual=user.privilege, terminal=target.identity, message="Verified transfer destination.")
     names = {slot: name for name, slot in target.mapping.slots.items()}
     for slot, data in slots.items():
         nonce = os.urandom(12)
@@ -255,6 +268,8 @@ def persist(target, item, row, user, slots, cipher):
 def verify_target(item, target, user, slots):
     target.refresh()
     actual = target.find(item.pin)
+    if actual and actual.privilege != user.privilege:
+        raise Incomplete("Privilege Mismatch on destination. Source retained.")
     if (not actual or actual.uid != item.target_uid or profile(actual) != profile(user)
             or target.slots_for(actual.uid) != slots):
         raise Incomplete("Destination profile or fingerprint readback incomplete. Source retained.")
@@ -302,6 +317,8 @@ def execute(operator, job, item):
                 target.register(uid, user)
                 target.refresh()
                 existing = target.find(item.pin)
+                if existing and existing.privilege != user.privilege:
+                    raise Incomplete("Privilege Mismatch on destination registration. Source retained.")
                 if not existing or existing.uid != uid or profile(existing) != profile(user) or target.slots_for(uid):
                     raise Incomplete("Destination user registration could not be verified.")
             if present != slots:
@@ -309,7 +326,7 @@ def execute(operator, job, item):
                 target.upload(existing, slots)
             record(item, "Verifying destination")
             verify_target(item, target, user, slots)
-            persist(target, item, row, user, slots, cipher)
+            persist(target, item, row, user, slots, cipher, operator)
             if job.operation == "move":
                 record(item, "Removing source", removing=True)
                 remove(operator, job, item, source, target)

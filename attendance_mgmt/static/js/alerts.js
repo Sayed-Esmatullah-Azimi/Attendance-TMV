@@ -91,6 +91,18 @@
             ? "Selected employees will be transferred to the destination device and removed from the source device only after successful verification."
             : "Selected employees will be copied to the destination device and will remain on the source device.";
         content.append(details, message);
+        if (!original && job.items?.length) {
+            const roster = document.createElement("details");
+            const summary = document.createElement("summary");
+            summary.textContent = "Review selected employees";
+            roster.append(summary);
+            for (const item of job.items) {
+                const person = document.createElement("div");
+                person.textContent = item.name + " · " + item.pin + " · " + item.status;
+                roster.append(person);
+            }
+            content.append(roster);
+        }
         if (original) {
             const scope = document.createElement("p");
             scope.textContent = job.status === "Running"
@@ -144,7 +156,7 @@
         error: message => notify("error", message),
         warning: message => notify("warning", message),
         info: message => notify("info", message),
-        ask, confirmDelete, confirmTransfer, promptText, loading, guardForm
+        ask, confirmDelete, confirmTransfer, promptText, loading, guardForm, show
     };
 
     document.querySelectorAll("form[data-confirm-delete]").forEach(form => {

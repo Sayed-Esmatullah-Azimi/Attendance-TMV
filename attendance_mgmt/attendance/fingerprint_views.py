@@ -8,6 +8,7 @@ from django.utils import timezone
 from django.views.decorators.http import require_http_methods, require_POST
 
 from . import fingerprint_service as service
+from . import roles
 from .fingerprint_device import DeviceBusy, exclusive_device
 from .fingerprint_slots import FINGERS, slot_mapping
 from .fingerprint_targets import eligible_devices, picker_id, picker_options
@@ -75,7 +76,10 @@ def capture_status(request, run, error=""):
     elif recovery and not message:
         retry = "Start" if remote_enrollment_enabled else "Use terminal sensor manually"
         message = f"No Django operation is running. Choose {retry} to retry after restoring normal verification, or Cancel to release this attempt."
+    role = roles.role_for(run.enrollment.employee)
+    roles.describe_assignment(run.enrollment, role)
     return {
+        "role_status": run.enrollment.role_status,
         "state": run.state, "label": label, "message": message,
         "remote_enrollment_enabled": remote_enrollment_enabled,
         "mapping_mode": "Global" if device.use_global_finger_slots else "Custom",
@@ -112,6 +116,7 @@ def fingerprint_capture(request, pk):
             error = service.capture_operation(
                 run, action, request.POST.get("finger", ""), request.POST.get("replace") == "on",
                 request.POST.get("confirm_owner") == "on",
+                operator=request.user,
             )
         return JsonResponse(capture_status(request, run, error))
     if request.GET.get("status") == "1":

@@ -415,11 +415,11 @@ class ManagementPageTests(TestCase):
         add_employee = reverse("add_department_employee", args=[child.pk])
         page = self.client.get(add_employee)
         self.assertContains(page, "Teaching / Languages")
-        self.assertContains(page, "Pending enrollment")
+        self.assertContains(page, "Save and enroll fingerprint")
         self.assertNotContains(page, 'name="first_name"')
         self.assertNotContains(page, 'name="last_name"')
         self.assertEqual([label for _, label in page.context["form"].fields["role"].choices],
-                         ["Invalid", "User", "Enroller", "Manager", "Suppervisor"])
+                         ["User", "Supervisor"])
         data = {"name": "Ayla", "user_id": "0012", "role": "user", "verification_mode": "fingerprint"}
         invalid = self.client.post(add_employee, {**data, "department": parent.pk})
         self.assertContains(invalid, "must match the tree location")
@@ -556,7 +556,9 @@ class ManagementPageTests(TestCase):
         employees = self.client.get(reverse("employees"), {
             "branch": branch.pk, "department": shared.pk, "device": first.pk,
         })
-        self.assertEqual(list(employees.context["page"].object_list), [employee])
+        # The other employee has a branch-only membership on the first device.
+        self.assertCountEqual(employees.context["page"].object_list, [employee, other])
+        self.assertFalse(other.enrollments.filter(device=first).exists())
         self.assertContains(employees, "Second terminal (Branch One)")
         roster = self.client.get(reverse("device_employees", args=[second.pk]))
         self.assertContains(roster, "Synthetic Assignment")

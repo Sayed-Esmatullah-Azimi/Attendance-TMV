@@ -167,7 +167,7 @@ class FingerprintWorkflowTests(TestCase):
             [(item["id"], item["label"]) for item in page.context["capture_picker"]["devices"]],
             [(str(self.a.pk), "Terminal A (Fixture branch)")],
         )
-        self.assertContains(page, "For a K50 without a branch")
+        self.assertContains(page, "Terminal A (Fixture branch)")
         self.assertFalse(Employee.objects.exists())
         self.assertEqual(self.terminals[self.a.pk].calls, [])
 
@@ -192,8 +192,8 @@ class FingerprintWorkflowTests(TestCase):
         run = self.save_and_enroll()
         dialog = self.client.get(reverse("fingerprint_capture", args=[run.pk]))
         self.assertContains(dialog, 'role="radio"', count=10)
-        self.assertContains(dialog, "Duress Fingerprint")
-        self.assertContains(dialog, "Unavailable with this integration.")
+        self.assertNotContains(dialog, "Duress Fingerprint")
+        self.assertContains(dialog, "Start")
         DeviceEnrollment.objects.all().delete()
         Device.objects.all().delete()
         options = self.client.post(reverse("fingerprint_devices"), {"branch": self.branch.pk}).json()

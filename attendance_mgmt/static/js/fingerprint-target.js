@@ -1,101 +1,81 @@
 (() => {
     const section = document.getElementById("fingerprint-target");
     const form = section.closest("form");
-    const branch = form.elements.namedItem("branch");
-    const select = document.getElementById("fingerprint-device");
+    const branch = form.elements.branch;
+    const select = form.elements.fingerprint_device;
     const enroll = form.querySelector('[value="save_enroll"]');
     const status = section.querySelector("[data-terminal-status]");
-    const label = section.querySelector("[data-terminal-label]");
-    const checked = section.querySelector("[data-terminal-checked]");
-    const details = section.querySelector("[data-terminal-message]");
-    const slotMode = section.querySelector("[data-terminal-slot-mode]");
     const retry = section.querySelector("[data-terminal-retry]");
-    const pickerState = section.querySelector("[data-picker-state]");
-    const pickerRetry = section.querySelector("[data-picker-retry]");
-    const unassigned = section.querySelector("[data-unassigned-help]");
-    let activeCheck;
-    let activeLoad;
+    let devices = JSON.parse(document.getElementById("scan-options").textContent);
+    let loading;
+    let checking;
 
     async function request(url, controller) {
         const body = new FormData();
-        body.set("csrfmiddlewaretoken", form.elements.namedItem("csrfmiddlewaretoken").value);
+        body.set("csrfmiddlewaretoken", form.elements.csrfmiddlewaretoken.value);
         body.set("branch", branch.value);
         body.set("employee", section.dataset.employee);
         const response = await fetch(url, {method: "POST", body, signal: controller.signal});
-        if (!response.ok || response.redirected) throw new Error();
+        if (!response.ok || response.redirected) throw Error();
         return response.json();
     }
 
-    function clearStatus() {
-        activeCheck?.abort();
-        enroll.disabled = true;
-        status.textContent = "";
-        checked.textContent = "";
-        checked.removeAttribute("datetime");
-        details.textContent = "";
-        slotMode.textContent = "";
-        label.textContent = "";
-        retry.hidden = true;
-    }
-
     async function check() {
-        clearStatus();
-        const option = select.selectedOptions[0];
-        if (!option?.value) return;
-        const controller = new AbortController();
-        activeCheck = controller;
-        label.textContent = option.textContent.trim();
-        status.textContent = "Checking…";
+        checking?.abort();
+        enroll.disabled = retry.hidden = true;
+        const device = devices.find(item => item.id === select.value);
+        status.textContent = "";
+        if (!device) return;
+        const controller = checking = new AbortController();
+        status.textContent = "Checking connection…";
         try {
-            const result = await request(option.dataset.checkUrl, controller);
+            const result = await request(device.check_url, controller);
             if (controller.signal.aborted) return;
-            status.textContent = result.busy ? "Device busy" : result.connected ? "Connected" : "Disconnected";
-            checked.dateTime = result.checked_at;
-            checked.textContent = new Date(result.checked_at).toLocaleString();
-            details.textContent = result.message;
-            slotMode.textContent = `· ${result.mapping_mode} configuration`;
+            status.textContent = result.connected ? "Connected" : result.busy ? "Device busy" :
+                "Device offline. You can still save the employee.";
             retry.hidden = result.connected;
             enroll.disabled = !result.connected && !result.busy;
         } catch {
             if (controller.signal.aborted) return;
-            status.textContent = "Unable to check status";
+            status.textContent = "Could not check the device.";
             retry.hidden = false;
         }
     }
 
-    async function loadChoices() {
-        activeLoad?.abort();
-        clearStatus();
-        const controller = new AbortController();
-        activeLoad = controller;
+    function choose() {
+        const selected = new Set([...form.querySelectorAll("[data-assigned]")].map(row => row.dataset.assigned));
+        for (const input of form.querySelectorAll('[name="remove_devices"]:checked')) selected.delete(input.value);
+        for (const input of form.querySelectorAll('[name="add_devices"]:checked:enabled')) selected.add(input.value);
+        const available = devices.filter(device => selected.has(device.id));
         const previous = select.value;
-        select.disabled = true;
-        select.replaceChildren(new Option("Select a terminal", ""));
-        pickerState.textContent = "Loading devices…";
-        pickerRetry.hidden = true;
+        select.replaceChildren(...available.map(device => new Option(device.label, device.id)));
+        if (available.some(device => device.id === previous)) select.value = previous;
+        section.querySelector("[data-scanner]").hidden = available.length < 2;
+        check();
+    }
+
+    async function load() {
+        loading?.abort();
+        checking?.abort();
+        devices = [];
+        choose();
+        const controller = loading = new AbortController();
         try {
             const result = await request(section.dataset.optionsUrl, controller);
             if (controller.signal.aborted) return;
-            for (const device of result.devices) {
-                const option = new Option(device.label, device.id);
-                option.dataset.checkUrl = device.check_url;
-                select.add(option);
-            }
-            if ([...select.options].some(option => option.value === previous)) select.value = previous;
-            select.disabled = false;
-            pickerState.textContent = result.empty;
-            unassigned.hidden = !result.unassigned;
-            check();
+            devices = result.devices;
+            choose();
         } catch {
             if (controller.signal.aborted) return;
-            pickerState.textContent = "Could not load devices";
-            pickerRetry.hidden = false;
+            status.textContent = "Unable to load devices.";
+            retry.hidden = false;
         }
     }
-
-    branch.addEventListener("change", loadChoices);
+    branch.addEventListener("change", load);
     select.addEventListener("change", check);
-    retry.addEventListener("click", check);
-    pickerRetry.addEventListener("click", loadChoices);
-    check();
+    form.addEventListener("change", event => {
+        if (["add_devices", "remove_devices"].includes(event.target.name)) choose();
+    });
+    retry.addEventListener("click", () => devices.length ? check() : load());
+    choose();
 })();

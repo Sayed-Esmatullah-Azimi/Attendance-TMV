@@ -3,6 +3,9 @@
     <div class="management-field">
         {% if field.id_for_label %}<label for="{{ field.id_for_label }}">{{ field.label }}{% if field.field.required %} <small class="required-mark">Required</small>{% endif %}</label>{% else %}{{ field.label_tag }}{% endif %}
         {{ field }}
+        {% if field.name == "role" and role_descriptions %}
+            <small id="role-summary" aria-live="polite"></small>
+        {% endif %}
         {{ field.errors }}
         {% if field.help_text %}<small>{{ field.help_text }}</small>{% endif %}
     </div>

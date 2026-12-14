@@ -24,7 +24,7 @@
             <section class="panel-card management-panel management-field terminal">
                 <label for="{{ side }}">{{ side }} device</label>
                 <input type="search" id="{{ side }}" list="terminals" autocomplete="off" placeholder="Search name, branch or IP">
-                <div class="management-actions"><button class="btn btn-secondary">Connect</button><span role="status">Disconnected</span></div>
+                <div class="management-actions"><button class="btn btn-secondary" hidden>Retry</button><span role="status">Choose a device</span></div>
                 <div class="read-status" role="status"></div>
                 <details hidden><summary></summary><ul></ul></details>
             </section>
@@ -54,7 +54,7 @@
             <legend>Operation</legend>
             <label><input type="radio" name="operation" value="copy" checked {% if not perms.attendance.copy_employees %}disabled{% endif %}> Copy employees and keep them on the source device</label>
             <label><input type="radio" name="operation" value="move" {% if not perms.attendance.move_employees %}disabled{% endif %}> Move employees and remove them from the source device after successful verification</label>
-            <button id="preview" class="btn" disabled>Preview transfer</button>
+            <button id="preview" class="btn" disabled>Transfer employees</button>
         </fieldset>
     </div>
     {% endif %}
@@ -93,5 +93,5 @@
     </section>
     {% endif %}
 </div>
-<script src="{% static 'js/transfers.js' %}" defer></script>
+<script src="{% static 'js/transfers.js' %}?v=4" defer></script>
 {% endblock %}

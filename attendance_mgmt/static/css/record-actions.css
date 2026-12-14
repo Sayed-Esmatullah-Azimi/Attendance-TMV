@@ -1,0 +1,64 @@
+:root {
+    --edit-link: #2563eb;
+    --edit-hover: #1d4ed8;
+    --delete-link: #b91c1c;
+    --delete-hover: #991b1b;
+}
+
+html[data-theme="dark"] {
+    --edit-link: #93c5fd;
+    --edit-hover: #60a5fa;
+    --delete-link: #fca5a5;
+    --delete-hover: #f87171;
+}
+
+@media (prefers-color-scheme: dark) {
+    html:not([data-theme="light"]) {
+        --edit-link: #93c5fd;
+        --edit-hover: #60a5fa;
+        --delete-link: #fca5a5;
+        --delete-hover: #f87171;
+    }
+}
+
+[data-device-row] details .row-actions {
+    gap: .5rem 1rem;
+    margin-block-start: .375rem;
+}
+
+[data-device-row] .row-actions a {
+    white-space: nowrap;
+}
+
+.app-shell a.row-edit:not(.btn),
+#content a:is(.row-edit, .changelink):not(.btn) {
+    color: var(--edit-link);
+}
+
+.app-shell a.row-edit:not(.btn):is(:hover, :focus-visible),
+#content a:is(.row-edit, .changelink):not(.btn):is(:hover, :focus-visible) {
+    color: var(--edit-hover);
+}
+
+.app-shell a.row-danger,
+#content a.inline-deletelink {
+    color: var(--delete-link);
+}
+
+.app-shell a.row-danger:is(:hover, :focus-visible),
+#content a.inline-deletelink:is(:hover, :focus-visible) {
+    color: var(--delete-hover);
+}
+
+.app-shell a.btn.row-edit,
+.app-shell a.btn.row-edit:visited {
+    color: #fff;
+    background-color: #2563eb;
+    border-color: #2563eb;
+}
+
+.app-shell a.btn.row-edit:is(:hover, :focus-visible) {
+    color: #fff;
+    background-color: #1d4ed8;
+    border-color: #1d4ed8;
+}

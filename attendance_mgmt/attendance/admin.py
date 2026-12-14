@@ -1,8 +1,11 @@
+import sqlite3
 from urllib.parse import urlencode
 from uuid import UUID
 
 from django.contrib import admin, messages
 from django.core.exceptions import PermissionDenied
+from django.core.signing import BadSignature
+from django.db import transaction
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import path, reverse
 from django.utils.decorators import method_decorator
@@ -11,9 +14,12 @@ from django.views.decorators.http import require_http_methods
 from .fingerprint_admin import GLOBAL_CONFIG_URL, GlobalFingerSlotAdmin
 from .fingerprint_slots import FINGERS, devices_with_slot_conflicts, global_slot_mapping, slot_mapping
 from .forms import DeviceAdminForm, FingerSlotForm
+from .organization import apply_preview, preview_token, review
+from .branch_assignments import reconcile as reconcile_memberships
+from .models import BranchAssignment
 from .models import (
     APIUser, AutoFetchDeviceLog, AutoFetchDeviceStatus, AutoFetchLog, AutoFetchSchedule,
-    Device, FingerprintCapture, GlobalFingerSlotConfiguration, LocalIP,
+    Device, FingerprintCapture, GlobalFingerSlotConfiguration, LocalIP, RoleSyncSettings, TerminalOperator,
 )
 # Register your models here.
 
@@ -22,12 +28,91 @@ admin.site.register(LocalIP)
 admin.site.register(GlobalFingerSlotConfiguration, GlobalFingerSlotAdmin)
 
 
+@admin.register(RoleSyncSettings)
+class RoleSyncSettingsAdmin(admin.ModelAdmin):
+    list_display = ("__str__", "enabled", "worker_status", "last_success")
+    readonly_fields = ("last_success", "worker_status", "heartbeat")
+    fieldsets = (
+        (None, {"fields": ("enabled", "interval", "worker_status", "last_success")}),
+        ("Advanced settings", {"fields": ("outbound", "inbound", "retry", "heartbeat"), "classes": ("collapse",)}),
+    )
+    actions = None
+
+    @admin.display(description="Background worker status")
+    def worker_status(self, obj):
+        from django.utils import timezone
+
+        if obj.worker_state == "Stopped" or not obj.heartbeat:
+            return "Stopped"
+        if (timezone.now() - obj.heartbeat).total_seconds() > max(120, obj.interval * 2):
+            return "Heartbeat overdue"
+        return obj.worker_state
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return request.user.is_superuser
+
+    def save_model(self, request, obj, form, change):
+        obj.save(update_fields=form.changed_data)
+
+
+@admin.register(TerminalOperator)
+class TerminalOperatorAdmin(admin.ModelAdmin):
+    list_display = ("operator", "profile")
+
+    def has_view_permission(self, request, obj=None):
+        return request.user.is_superuser
+
+    has_change_permission = has_view_permission
+    has_add_permission = has_view_permission
+    has_delete_permission = has_view_permission
+    has_module_permission = has_view_permission
+
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        if db_field.name == "operator":
+            kwargs["queryset"] = db_field.related_model.objects.filter(is_superuser=False)
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
+
+
+@admin.register(BranchAssignment)
+class BranchAssignmentAdmin(admin.ModelAdmin):
+    list_display = ("employee", "device", "active", "excluded")
+    search_fields = ("employee__first_name", "employee__last_name", "device__name", "=employee__employee_id")
+    list_filter = ("excluded", "active", "device")
+    readonly_fields = ("employee", "device", "active")
+    list_select_related = ("employee", "device")
+
+    def has_change_permission(self, request, obj=None):
+        return request.user.is_superuser
+
+    has_view_permission = has_change_permission
+    has_module_permission = has_change_permission
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def save_model(self, request, obj, form, change):
+        obj.active = False
+        obj.save(update_fields=["excluded", "active"])
+        reconcile_memberships(obj.employee_id)
+
+
 @admin.register(Device)
 class DeviceAdmin(admin.ModelAdmin):
     change_form_template = "admin/attendance/device/change_form.html"
     form = DeviceAdminForm
     fields = (*DeviceAdminForm.Meta.fields, "confirm_slot_conflicts")
     list_display = ("name", "ip", "branch")
+    list_editable = ("branch",)
+    search_fields = ("name", "ip")
     list_filter = ("branch",)
     actions = None
 
@@ -51,9 +136,38 @@ class DeviceAdmin(admin.ModelAdmin):
 
     def get_urls(self):
         return [
+            path("branch-preview/", self.admin_site.admin_view(self.branch_preview),
+                 name="attendance_device_branch_preview"),
             path("<int:device_id>/finger-slots/", self.admin_site.admin_view(self.finger_slots),
                  name="attendance_device_finger_slots"),
         ] + super().get_urls()
+
+    @method_decorator(require_http_methods(["GET", "POST"]))
+    def branch_preview(self, request):
+        if not self.has_change_permission(request) or not request.user.has_perm("attendance.view_branch"):
+            raise PermissionDenied
+        if request.method == "POST":
+            try:
+                with transaction.atomic():
+                    changed, backup = apply_preview(request.POST, request.user.pk)
+                    for device in changed:
+                        self.log_change(request, device, f"Assigned to {device.branch} (#{device.branch_id})")
+            except BadSignature:
+                messages.warning(request, "Preview changed or expired. Review the updated matches.")
+                return redirect("admin:attendance_device_branch_preview")
+            except (sqlite3.Error, OSError):
+                messages.error(request, "Could not verify the database backup. No assignments were saved.")
+                return redirect("admin:attendance_device_branch_preview")
+            if backup:
+                messages.success(request, f"Assigned {len(changed)} devices. Backup: {backup}")
+            else:
+                messages.info(request, "No devices selected.")
+            return redirect("admin:attendance_device_changelist")
+        rows, options, snapshot = review()
+        return render(request, "admin/attendance/device/branch_preview.html", {
+            **self.admin_site.each_context(request), "title": "Review device branches",
+            "rows": rows, "options": options, "preview": preview_token(snapshot, request.user.pk),
+        })
 
     @method_decorator(require_http_methods(["GET", "POST"]))
     def finger_slots(self, request, device_id):
