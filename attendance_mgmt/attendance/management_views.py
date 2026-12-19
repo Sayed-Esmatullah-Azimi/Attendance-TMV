@@ -330,11 +330,19 @@ def departments(request):
         for employee in scoped_employees(request.user, employees).order_by("first_name", "last_name", "pk"):
             home = employee.branch_id if employee.branch_id in branch_ids else None
             members[home][employee.department_id].append(employee)
+    groups = department_groups(branch_list, grouped, members, selected, selected_branch)
+    return render(request, "management/departments.html", {
+        "groups": groups, "selected": selected, "selected_branch": selected_branch,
+        "selected_path": department_path(selected, selected_branch.pk if selected_branch else None),
+    })
+
+
+def department_groups(branch_list, grouped, members, selected, selected_branch, *, picker=False):
     groups = []
     shared = [item for item in grouped[None] if item.branch_id is None]
     for branch in [*branch_list, None]:
         key = branch.pk if branch else None
-        if not branch and not (grouped[None] or members[None]):
+        if not branch and (picker or not (grouped[None] or members[None])):
             continue
         units = grouped[key] + shared if branch else grouped[None]
         visible = {item.pk for item in units}
@@ -342,10 +350,7 @@ def departments(request):
         active = branch == selected_branch and (branch is not None or selected is not None)
         groups.append({"branch": branch, "open": active, "other": other,
                        "nodes": department_tree(units, selected if active else None, members[key])})
-    return render(request, "management/departments.html", {
-        "groups": groups, "selected": selected, "selected_branch": selected_branch,
-        "selected_path": department_path(selected, selected_branch.pk if selected_branch else None),
-    })
+    return groups
 
 
 def shared_branch(request, department):
@@ -403,8 +408,10 @@ def employees(request):
         and len(value) <= 19 and int(value) <= 2 ** 63 - 1
     }
     for term in query.split():
-        results = results.filter(Q(first_name__icontains=term) | Q(last_name__icontains=term) |
-                                 Q(position__icontains=term))
+        matches = Q(first_name__icontains=term) | Q(last_name__icontains=term) | Q(position__icontains=term)
+        if can_view_assignments:
+            matches |= Q(Exists(assignments.filter(employee_id=OuterRef("pk"), user_id=term, verified_pin=term)))
+        results = results.filter(matches)
     results = results.filter(**{f"{name}_id": value for name, value in filters.items() if name != "device"})
     if can_view_assignments:
         if "device" in filters:
@@ -486,7 +493,7 @@ def employee_details(request, pk):
     if hasattr(request, "terminal_unit"):
         assignments = assignments.filter(device__branch_id=request.terminal_unit.branch_id)
         local = local.filter(device__branch_id=request.terminal_unit.branch_id)
-    enrollments = assignments.prefetch_related("role_events", Prefetch(
+    enrollments = assignments.select_related("archive").defer("archive__sealed").prefetch_related("role_events", Prefetch(
         "fingerprints", queryset=FingerprintTemplate.objects.defer("ciphertext").order_by("slot"),
     )) if can_view_enrollment else []
     config = RoleSyncSettings.current() if can_view_enrollment else None
@@ -521,7 +528,16 @@ def employee_details(request, pk):
         if hasattr(request, "terminal_unit"):
             history = history.filter(enrollment__in=assignments)
         events = history.select_related("operator", "approved_by")[:50]
+    from .exchange_service import available
+    fingers = set()
+    for row in enrollments:
+        row.transfer_problem = available(row)
+        fingers.update(fp.finger for fp in row.fingerprints.all())
+    hands = [(side, [(name, x, y, f"{side}_{name}" in fingers)
+                     for name, x, y in (("little",12,40), ("ring",31,22), ("middle",50,12),
+                                       ("index",69,25), ("thumb",98,65))]) for side in ("left","right")]
     return render(request, "management/employee_details.html", {
+        "hands": hands, "finger_count": len(fingers),
         "role_label": roles.Role(role).label, "role_description": roles.DESCRIPTIONS[role],
         "role_revision": revision,
         "role_history": events, "can_sync": any(row.can_sync for row in enrollments),

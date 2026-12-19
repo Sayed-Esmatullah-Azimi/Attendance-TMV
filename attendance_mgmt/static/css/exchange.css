@@ -1,0 +1,21 @@
+#exchange {min-width:0; overflow-wrap:normal}
+#exchange [hidden] {display:none!important}
+.exchange-layout {display:grid; grid-template-columns:minmax(14rem, 21rem) minmax(0,1fr); gap:1rem}
+.exchange-layout > * {min-width:0}
+#exchange .management-panel {display:block; min-width:0; margin-block:.75rem}
+#exchange .management-actions,#history,#stats {display:flex; flex-wrap:wrap; align-items:center; gap:.6rem; margin-block:.75rem}
+#exchange input[type=search],#exchange progress {width:100%; margin-block:.6rem; accent-color:#0d9488}
+#targets,#unit-tree {max-height:40vh; overflow:auto; margin-block:.8rem}
+#targets label {display:block; margin-block:.7rem}
+#exchange .table-wrap {overflow:auto; max-height:65vh}
+#exchange table:not(.download-table) td:last-child {white-space:normal; min-width:13rem}
+#exchange td small {display:block; margin-top:.3rem; white-space:normal}
+#exchange #unit-path {font-weight:600}
+#stats span,.exchange-badge {display:inline-block; border-radius:.6rem; padding:.35rem .65rem; font-size:.85rem; font-weight:600; background:#dbeafe;color:#1e3a8a}
+.exchange-badge[data-kind=success] {background:#ccfbf1;color:#115e59}
+.exchange-badge[data-kind=warning] {background:#fef3c7;color:#78350f}
+.exchange-badge[data-kind=error] {background:#ffe4e6;color:#9f1239}
+.exchange-hands {display:flex; gap:1rem; flex-wrap:wrap}
+.exchange-hands svg {width:5.5rem; fill:#94a3b8; stroke:#94a3b8;stroke-width:14;stroke-linecap:round}
+.exchange-hands .registered {stroke:#0f766e}
+@media(max-width:900px){.exchange-layout{grid-template-columns:minmax(0,1fr)}#unit-tree,#targets{max-height:14rem}}

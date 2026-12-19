@@ -16,7 +16,7 @@ from .fingerprint_slots import FINGERS, devices_with_slot_conflicts, global_slot
 from .forms import DeviceAdminForm, FingerSlotForm
 from .organization import apply_preview, preview_token, review
 from .branch_assignments import reconcile as reconcile_memberships
-from .models import BranchAssignment
+from .models import BranchAssignment, FingerprintSync
 from .models import (
     APIUser, AutoFetchDeviceLog, AutoFetchDeviceStatus, AutoFetchLog, AutoFetchSchedule,
     Device, FingerprintCapture, GlobalFingerSlotConfiguration, LocalIP, RoleSyncSettings, TerminalOperator,
@@ -26,6 +26,37 @@ from .models import (
 admin.site.register(APIUser)
 admin.site.register(LocalIP)
 admin.site.register(GlobalFingerSlotConfiguration, GlobalFingerSlotAdmin)
+
+
+@admin.register(FingerprintSync)
+class FingerprintSyncAdmin(admin.ModelAdmin):
+    list_display = ("device", "enabled", "interval", "status", "last_success")
+    list_editable = ("interval",)
+    fields = ("device", "serial", "enabled", "interval", "status", "message", "last_success", "backup")
+    readonly_fields = ("device", "serial", "status", "message", "last_success", "backup")
+    actions = None
+
+    def has_change_permission(self, request, obj=None):
+        return request.user.is_superuser
+
+    has_view_permission = has_change_permission
+    has_module_permission = has_change_permission
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def save_model(self, request, obj, form, change):
+        obj.enabled = bool(obj.enabled and obj.approved_identity and obj.backup)
+        obj.next_run = None
+        fields = ["enabled", "interval", "next_run"]
+        if not obj.enabled and obj.request in ("sync", "import"):
+            obj.request = obj.preview = obj.approved_identity = ""
+            obj.status = "Pending"
+            fields.extend(["request", "preview", "approved_identity", "status"])
+        obj.save(update_fields=fields)
 
 
 @admin.register(RoleSyncSettings)

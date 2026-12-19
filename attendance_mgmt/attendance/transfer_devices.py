@@ -1,6 +1,6 @@
 import hashlib
 import hmac
-from collections import defaultdict
+from collections import Counter, defaultdict
 from contextlib import ExitStack, contextmanager
 
 from django.conf import settings
@@ -46,7 +46,7 @@ def locked(*devices):
 
 
 @contextmanager
-def connected(*devices, inspect_only=False, roster_only=False):
+def connected(*devices, inspect_only=False, roster_only=False, projection=None):
     with ExitStack() as stack:
         terminals = []
         for device in devices:
@@ -64,6 +64,7 @@ def connected(*devices, inspect_only=False, roster_only=False):
             if any(previous.identity == terminal.identity for previous in terminals):
                 raise Conflict("Choose two different physical terminals.")
             stack.enter_context(exclusive_device(terminal.identity))
+            terminal.projection = projection
             terminal.refresh(inspect_only=inspect_only, roster_only=roster_only)
             terminals.append(terminal)
         yield terminals
@@ -88,22 +89,30 @@ class Terminal:
         self.identity = terminal_identity(self.connection)
         self.mapping = slot_mapping(device)
         self.version = None
+        self.projection = None
 
     def refresh(self, inspect_only=False, roster_only=False):
         connection = self.connection
         try:
-            self.users = connection.get_users()
+            users = connection.get_users()
+            self.users = ([self.projection(u.uid, u.user_id, u.name) for u in users]
+                          if self.projection else users)
         except Exception as error:
             raise Incomplete("Failed to read employees.") from error
         if len(self.users) != connection.users or connection.user_packet_size not in (28, 72):
             raise Incomplete("Cannot verify terminal user count or format.")
         self.by_pin = defaultdict(list)
         self.by_uid = {}
+        occurrences = Counter(user.uid for user in self.users)
         for user in self.users:
-            if user.uid in self.by_uid or not 0 < user.uid <= 65535 or not user.user_id:
+            if user.user_id:
+                self.by_pin[pin_key(user.user_id)].append(user)
+            if occurrences[user.uid] != 1 or not 0 < user.uid <= 65535 or not user.user_id:
+                if self.projection:
+                    # Keep these rows visible but never address a template by an ambiguous UID.
+                    continue
                 raise Conflict("Invalid or duplicate internal UID on terminal.")
             self.by_uid[user.uid] = user
-            self.by_pin[pin_key(user.user_id)].append(user)
         self.templates = defaultdict(dict)
         self.warnings = []
         self.blocked = {}
@@ -189,6 +198,13 @@ class Terminal:
             other.pk != assignment.pk and other.user_id and pin_key(other.user_id) == pin_key(user.user_id)
             for other in self.assignments
         ):
+            raise Conflict("Review the source UID and PIN in employee enrollment.")
+        return self.verify_owner(assignment, user)
+
+    @staticmethod
+    def verify_owner(assignment, user):
+        """Caller has established a unique PIN and matching UID."""
+        if assignment.uid != user.uid or assignment.user_id != user.user_id:
             raise Conflict("Review the source UID and PIN in employee enrollment.")
         if assignment.verified_pin or assignment.verified_uid is not None:
             if (assignment.verified_pin, assignment.verified_uid, assignment.verified_name) != (

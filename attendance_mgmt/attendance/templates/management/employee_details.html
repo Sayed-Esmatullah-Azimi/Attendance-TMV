@@ -1,7 +1,7 @@
 {% extends "management/base.html" %}
 {% block title %}Employee details · AttendFlow{% endblock %}
 {% load static %}
-{% block style %}<link rel="stylesheet" href="{% static 'css/terminal-roles.css' %}">{% endblock %}
+{% block style %}<link rel="stylesheet" href="{% static 'css/terminal-roles.css' %}"><link rel="stylesheet" href="{% static 'css/exchange.css' %}">{% endblock %}
 {% block content %}
 <div class="page-header">
     <h2 class="page-title">{{ employee }}</h2>
@@ -24,6 +24,7 @@
     </dl>
 </div>
 {% if perms.attendance.view_deviceenrollment %}
+    {% include "management/employee_fingers.html" %}
     <section class="panel-card management-panel">
         <div class="management-actions">
             <h3>Assigned devices</h3>

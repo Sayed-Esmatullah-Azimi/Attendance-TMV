@@ -1,4 +1,12 @@
 {% extends 'base.html' %}
+{% load static %}
+{% block style %}
+{% if user.is_superuser and user.is_staff %}
+<link rel="stylesheet" href="{% static 'css/download-employees.css' %}?v=6">
+<script defer src="{% static 'js/download-progress.js' %}?v=6"></script>
+<script defer src="{% static 'js/download-employees.js' %}?v=6"></script>
+{% endif %}
+{% endblock %}
 
 {% block content %}
     <div class="page-header">
@@ -59,12 +67,7 @@
                         <td><strong>{{ device.name }}</strong> <small>#{{ device.pk }}</small>
                             <details><summary>Details</summary>
                                 <span>{{ device.ip }}</span>
-                                <div class="row-actions">
-                                {% if user.is_staff and perms.attendance.change_device %}
-                                    <a class="row-edit" href="{% url 'admin:attendance_device_change' device.pk %}">Edit device</a>
-                                {% endif %}
-                                {% if user.is_staff and perms.attendance.view_device and perms.attendance.delete_device %}<a class="row-danger" href="{% url 'delete_device' device.pk %}">Delete device</a>{% endif %}
-                                </div>
+
                             </details>
                         </td>
                         <td>{% if perms.attendance.view_employee and perms.attendance.view_deviceenrollment %}{{ device.employee_count }}{% else %}—{% endif %}
@@ -75,7 +78,7 @@
                         <td class="status-cell">
                             <span class="device-status" data-connect-status>
                                 <span class="status-dot"></span>
-                                <span data-connect-status-text>Waiting</span>
+                                <span data-connect-status-text>Disconnected</span>
                             </span>
                         </td>
                         <td class="status-cell">
@@ -90,7 +93,14 @@
                                 {% if perms.attendance.view_device and perms.attendance.view_employee and perms.attendance.view_deviceenrollment %}
                                     <a href="{% url 'device_employees' device.pk %}" class="btn btn-secondary btn-sm">Assigned Employees</a>
                                 {% endif %}
-                                <button type="button" class="again-connect btn-sm" data-again-connect>Retry connection</button>
+                                <button type="button" class="btn btn-secondary btn-sm" data-again-connect>Connect</button>
+                                {% if user.is_superuser and user.is_staff %}<a class="btn btn-secondary btn-sm" data-download-employees aria-haspopup="dialog" href="{% url 'download_employees' device.pk %}">Download Employees</a>{% endif %}
+                                <div class="row-actions">
+                                {% if user.is_staff and perms.attendance.change_device %}
+                                    <a class="row-edit" href="{% url 'admin:attendance_device_change' device.pk %}">Edit device</a>
+                                {% endif %}
+                                {% if user.is_staff and perms.attendance.view_device and perms.attendance.delete_device %}<a class="row-danger" href="{% url 'delete_device' device.pk %}">Delete device</a>{% endif %}
+                                </div>
                                 <button type="button" class="again-fetch btn-sm" data-again-fetch>Retry fetch</button>
                             </div>
                         </td>
@@ -123,12 +133,13 @@
 
             status.className = "device-status";
             status.title = "";
-            againConnect.style.display = "none";
+            againConnect.disabled = state === "checking" || allConnectRunning;
+            againConnect.textContent = state === "waiting" ? "Connect" : state === "checking" ? "Connecting…" : "Reconnect";
 
             if (state === "waiting") {
                 status.innerHTML = '<span class="status-dot"></span><span data-connect-status-text>Waiting</span>';
             } else if (state === "checking") {
-                status.innerHTML = '<span class="status-spinner"></span><span data-connect-status-text>Checking</span>';
+                status.innerHTML = '<span class="status-spinner"></span><span data-connect-status-text>Connecting</span>';
             } else if (state === "connected") {
                 status.classList.add("success");
                 status.innerHTML = '<span>&#10003;</span><span data-connect-status-text>Connected</span>';
@@ -137,7 +148,7 @@
                 status.innerHTML = '<span>&#10007;</span><span data-connect-status-text>Failed</span>';
                 status.title = message || "";
                 againConnect.disabled = allConnectRunning;
-                againConnect.style.display = "inline-block";
+                status.querySelector("[data-connect-status-text]").textContent = row.dataset.failure || "Failed";
             }
         }
 
@@ -175,6 +186,7 @@
             });
             const result = await response.json().catch(() => ({}));
             if (!response.ok || !result.success) {
+                row.dataset.failure = result.status || "Failed";
                 throw new Error(result.message || result.error || "Failed to connect to device.");
             }
 
@@ -182,6 +194,7 @@
         }
 
         async function processConnectionRow(row) {
+            row.dataset.failure = "";
             setConnectionStatus(row, "checking");
             try {
                 await checkDeviceConnection(row);
@@ -190,6 +203,9 @@
             } catch (error) {
                 setConnectionStatus(row, "failed", error.message);
                 return false;
+            } finally {
+                document.getElementById("connected-devices-count").textContent =
+                    document.querySelectorAll("[data-connect-status].success").length;
             }
         }
 
@@ -264,8 +280,10 @@
             button.addEventListener("click", async function() {
                 const row = this.closest("[data-device-row]");
                 this.disabled = true;
+                allConnectButton.disabled = true;
                 window.appNotify("info", `Checking ${row.dataset.deviceName}...`);
                 const connected = await processConnectionRow(row);
+                allConnectButton.disabled = !!document.querySelector("[data-connect-status] .status-spinner");
                 window.appNotify(
                     connected ? "success" : "error",
                     connected ? "Device connected successfully." : row.querySelector("[data-connect-status]").title || "Unable to connect to the device."

@@ -1,8 +1,13 @@
 from django.urls import path
+from . import exchange_views, fingerprint_backup_views
 from . import fingerprint_views, management_views, transfer_views, views
 from .models import Branch, Department, Device, DeviceEnrollment, Employee
 
 urlpatterns = [
+    path("fingerprints/backups/", fingerprint_backup_views.report, name="fingerprint_report"),
+    path("devices/<int:device_id>/download/", exchange_views.device_download, name="download_employees"),
+    path("transfers/local/", exchange_views.workspace, name="local_transfer"),
+    path("transfers/exchange/", exchange_views.api, name="exchange_api"),
     path("transfers/", transfer_views.workspace, name="employee_transfer"),
     path("transfers/api/", transfer_views.api, name="transfer_api"),
     path("transfers/<uuid:pk>/", transfer_views.details, name="transfer_details"),

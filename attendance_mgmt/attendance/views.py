@@ -135,6 +135,9 @@ def device_details(request, device_id):
                 if syncing:
                     row.sync_status = "Synchronizing"
             context["role_rows"] = rows
+        if request.user.is_superuser:
+            from .models import FingerprintSync
+            context["backup"] = getattr(device, "fingerprint_sync", None) or FingerprintSync(device=device)
         return render(request, "device-details.html", context)
     except Device.DoesNotExist:
         return HttpResponse("Device not found", status=404)
@@ -172,40 +175,37 @@ def connect(request):
 
 
 def check_connection(request):
-    if request.method != "POST":
-        return JsonResponse({"error": "Invalid request method. Only POST is allowed."}, status=405)
+    from .fingerprint_device import DeviceBusy, exclusive_device
+    from .transfer_devices import Conflict, locked
 
-    device_id = request.POST.get('device')
-    device_conn = None
+    if request.method != "POST":
+        return JsonResponse({"error": "Method not allowed."}, status=405)
+    if not request.user.is_authenticated or not request.user.has_perm("attendance.view_device"):
+        return JsonResponse({"message": "Device permission required."}, status=403)
+    key = request.POST.get("device")
     try:
-        device = Device.objects.get(id=device_id)
-        device_conn = _connect_to_device(device)
-        return JsonResponse({
-            'device_id': device.id,
-            'success': True,
-            'message': 'Device connected successfully.'
-        })
-    except Device.DoesNotExist:
-        return JsonResponse({
-            'device_id': device_id,
-            'success': False,
-            'message': 'Device not found.',
-            'error': 'Device not found.'
-        }, status=404)
-    except Exception as e:
-        message = _format_device_error(e)
-        return JsonResponse({
-            'device_id': device_id,
-            'success': False,
-            'message': message,
-            'error': message
-        }, status=500)
-    finally:
-        if device_conn:
+        device = Device.objects.get(pk=key)
+        with exclusive_device(f"attendance-{device.pk}"), locked(device):
+            device_conn = _connect_to_device(device)
             try:
-                device_conn.disconnect()
-            except Exception:
-                pass
+                return JsonResponse({"device_id": device.pk, "success": True, "status": "Connected",
+                                     "message": "Device connected successfully."})
+            finally:
+                try:
+                    device_conn.disconnect()
+                except Exception:
+                    pass
+    except (ValueError, Device.DoesNotExist):
+        return JsonResponse({"success": False, "message": "Device not found."}, status=404)
+    except (DeviceBusy, Conflict):
+        state, message = "Busy", "Another terminal operation is in progress. Please retry."
+    except (ZKNetworkError, OSError):
+        state, message = "Offline", "Terminal unreachable. Check power, IP and network."
+    except ZKErrorConnection:
+        state, message = "Disconnected", "Connection closed by the terminal."
+    except Exception:
+        state, message = "Failed", "Connection failed. Check device authentication and settings."
+    return JsonResponse({"device_id": key, "success": False, "status": state, "message": message}, status=503)
 
 
 def fetch_attendance(request):

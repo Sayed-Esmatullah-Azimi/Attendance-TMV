@@ -1,0 +1,19 @@
+{% extends "management/base.html" %}
+{% block content %}
+<h2>Fingerprint synchronization report</h2>
+<form method="post" class="management-actions">{% csrf_token %}
+<button class="btn" name="action" value="preview">Preview unapproved devices</button>
+<button class="btn" name="action" value="sync">Sync All Authorized Devices</button>
+<button class="btn" name="action" value="retry">Retry Failed</button></form>
+{% for state in states %}{% include "management/fingerprint_panel.html" %}{% endfor %}
+<script>
+document.addEventListener("DOMContentLoaded",()=>{
+    for(const form of document.querySelectorAll("[data-backup]")){
+        window.appAlerts.guardForm(form,b=>b?.value==="approve" && window.appAlerts.ask({
+            title:"Approve automatic fingerprint backup?",message:"Back up SQLite and import eligible fingerprints from this device.",label:"Approve import"
+        }));
+    }
+    if(document.querySelector("[data-busy]"))setTimeout(()=>{if(!document.querySelector(".swal2-container"))location.reload()},6000);
+});
+</script>
+{% endblock %}

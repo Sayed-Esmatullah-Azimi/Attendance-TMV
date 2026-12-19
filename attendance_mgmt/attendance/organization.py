@@ -75,11 +75,11 @@ def preview_token(snapshot, user_id):
     return signing.dumps([user_id, snapshot], salt="device-branches", compress=True)
 
 
-def backup_database():
+def backup_database(prefix="before-branch-assignment"):
     # Keep a private SQLite snapshot outside static files and the project tree.
     root = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "AttendFlow" / "Backups"
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
-    path = root / f"before-branch-assignment-{uuid4().hex}.sqlite3"
+    path = root / f"{prefix}-{uuid4().hex}.sqlite3"
     source = Path(connection.settings_dict["NAME"]).resolve(strict=True)
     with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)) as db:
         with closing(sqlite3.connect(path)) as backup:

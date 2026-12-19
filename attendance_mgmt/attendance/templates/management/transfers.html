@@ -1,15 +1,16 @@
 {% extends "management/base.html" %}
 {% load static %}
 {% block title %}Employee Transfer · AttendFlow{% endblock %}
-{% block style %}<link rel="stylesheet" href="{% static 'css/transfers.css' %}">{% endblock %}
+{% block style %}<link rel="stylesheet" href="{% static 'css/department-transfer.css' %}"><link rel="stylesheet" href="{% static 'css/transfers.css' %}">{% endblock %}
 {% block content %}
 <div id="transfer" data-api="{% url 'transfer_api' %}" data-job="{{ job.pk }}" data-employee="{{ employee }}">
     {% csrf_token %}
     <header class="page-header">
         <h2 class="page-title">Employee Transfer</h2>
-        {% if job %}<a class="btn btn-secondary" href="{% url 'employee_transfer' %}">Back to transfers</a>
+        {% if job %}<a class="btn btn-secondary" href="{% url 'employee_transfer' %}?tab=devices">Back to transfers</a>
         {% elif history %}<a href="#history">Transfer History</a>{% endif %}
     </header>
+    {% if user.is_superuser and user.is_staff and not job %}{% include "management/transfer_tabs.html" with operation="devices" %}{% endif %}
     <p role="alert" id="problem" hidden></p>
     {% if not job %}
     {% for pending in unfinished %}

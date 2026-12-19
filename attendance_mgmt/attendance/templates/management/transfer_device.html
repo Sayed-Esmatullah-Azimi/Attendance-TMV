@@ -1,0 +1,13 @@
+<section class="panel-card management-panel">
+    <h3><label for="copy-device">{% if outbound %}Destination{% else %}Source{% endif %} Device</label></h3>
+    <select id="copy-device">
+        <option value="">Select a device</option>
+        {% for device in devices %}
+        <option value="{{ device.pk }}" data-url="{% url 'download_employees' device.pk %}" {% if source == device.pk|stringformat:"s" %}selected{% endif %}>{{ device.name }} · {{ device.ip }}</option>
+        {% endfor %}
+    </select>
+    {% if not outbound %}
+    <p id="connection" role="status">No device selected</p>
+    <p>Total employees <strong id="total">—</strong></p>
+    {% endif %}
+</section>

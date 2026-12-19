@@ -668,7 +668,7 @@ class ManagementPageTests(TestCase):
         for page in (self.client.get(url), self.client.post(url, {"device": self.device.pk, "user_id": "9999"})):
             self.assertContains(page, "All eligible devices are already linked.")
             self.assertContains(page, "0012")
-            self.assertContains(page, f'<a class="btn btn-sm" href="{edit_url}">Edit PIN</a>', html=True)
+            self.assertContains(page, f'<a class="btn btn-sm row-edit" href="{edit_url}">Edit PIN</a>', html=True)
         self.assertEqual(employee.enrollments.count(), 1)
         self.assertRedirects(self.client.post(edit_url, {"device": other_device.pk, "user_id": "0013"}), detail_url)
         assignment.refresh_from_db()

@@ -1,0 +1,5 @@
+<nav class="transfer-tabs" aria-label="Transfer operation">
+    <a href="{% url 'employee_transfer' %}" {% if operation == "in" %}aria-current="page"{% endif %}>Device to Department</a>
+    <a href="{% url 'local_transfer' %}" {% if operation == "out" %}aria-current="page"{% endif %}>Department to Device</a>
+    <a href="{% url 'employee_transfer' %}?tab=devices" {% if operation == "devices" %}aria-current="page"{% endif %}>Device to Device</a>
+</nav>

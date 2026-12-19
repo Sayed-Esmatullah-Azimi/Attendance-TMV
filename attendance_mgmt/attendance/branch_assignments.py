@@ -1,5 +1,7 @@
 """Branch membership has no PIN, UID, registration queue or terminal side effects."""
 from collections import defaultdict
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 from django.db import transaction
 from django.db.models import Count, F, Q
@@ -23,7 +25,7 @@ def eligible_employees():
 
 
 @transaction.atomic
-def reconcile(employee_id=None):
+def reconcile(employee_id=None, *, employee_ids=None):
     """Reconcile only local rows. Active and archived enrollments both reserve their pairs."""
     people = eligible_employees()
     existing = BranchAssignment.objects.all()
@@ -32,6 +34,10 @@ def reconcile(employee_id=None):
         people = people.filter(pk=employee_id)
         existing = existing.filter(employee_id=employee_id)
         reserved = reserved.filter(employee_id=employee_id)
+    elif employee_ids is not None:
+        people = people.filter(pk__in=employee_ids)
+        existing = existing.filter(employee_id__in=employee_ids)
+        reserved = reserved.filter(employee_id__in=employee_ids)
 
     devices = defaultdict(set)
     for branch, device in eligible_devices().order_by().values_list("branch_id", "pk"):
@@ -64,11 +70,31 @@ def exclude_pair(employee_id, device_id):
     )
 
 
+_changed_employees = ContextVar("changed_employees", default=None)
+
+
+@contextmanager
+def batch_memberships():
+    """Reconcile the employees saved by this worker before its transaction commits."""
+    changed = set()
+    token = _changed_employees.set(changed)
+    try:
+        yield
+        if changed:
+            reconcile(employee_ids=changed)
+    finally:
+        _changed_employees.reset(token)
+
+
 @receiver(post_save, sender=Employee)
 def employee_saved(sender, instance, raw, update_fields, **kwargs):
     if not raw and (not update_fields or {"branch", "branch_id", "department", "department_id",
                                          "employment_status"} & update_fields):
-        reconcile(instance.pk)
+        batch = _changed_employees.get()
+        if batch is None:
+            reconcile(instance.pk)
+        else:
+            batch.add(instance.pk)
 
 
 @receiver(post_save, sender=Device)

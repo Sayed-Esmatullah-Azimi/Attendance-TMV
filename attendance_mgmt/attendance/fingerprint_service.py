@@ -218,10 +218,18 @@ def store_template(run, plaintext, cipher):
         if enrollment.user_id != run.pin or enrollment.uid != run.enrollment.verified_uid or cancelled(run):
             raise CaptureCancelled
         check_saved_slot(enrollment.pk, run.finger, run.slot)
-        FingerprintTemplate.objects.update_or_create(
+        stored, _ = FingerprintTemplate.objects.update_or_create(
             enrollment=enrollment, slot=run.slot,
-            defaults={"finger": run.finger, "ciphertext": ciphertext, "captured_at": timezone.now()},
+            defaults={"finger": run.finger, "ciphertext": ciphertext, "captured_at": timezone.now(),
+                      "source_serial": "", "source_pin": "", "source_uid": None, "algorithm": None,
+                      "registered_at": None, "valid": None, "synced_at": None, "verified_at": None,
+                      "backup_status": "Saved Locally"},
         )
+        stored.refresh_from_db(fields=["ciphertext"])
+        if cipher.decrypt(stored.ciphertext[:12], stored.ciphertext[12:], context) != plaintext:
+            raise EnrollmentProblem("Encrypted fingerprint verification failed.")
+        from .models import TerminalArchive
+        TerminalArchive.objects.filter(enrollment=enrollment).update(warning="Enrollment changed. Refresh download.")
         update(run, state=State.SAVED, message="")
 
 

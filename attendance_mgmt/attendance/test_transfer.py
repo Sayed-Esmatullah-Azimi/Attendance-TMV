@@ -143,7 +143,7 @@ class TransferTests(TerminalCase):
         self.assertEqual(self.preview()["counts"]["synchronized"], 1)
         self.assertEqual(self.finish()["counts"]["synchronized"], 1)
         self.assertEqual(self.second.registrations, 1)
-        self.assertContains(self.client.get(reverse("employee_transfer")), self.job)
+        self.assertContains(self.client.get(reverse("employee_transfer"), {"tab":"devices"}), self.job)
         self.assertEqual(self.client.get(reverse("transfer_details", args=[self.job])).status_code, 200)
 
     def test_shared_slots_including_zero_are_independent(self):

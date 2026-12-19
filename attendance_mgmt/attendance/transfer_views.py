@@ -47,6 +47,10 @@ def read_job(user, pk):
 @access
 @require_GET
 def workspace(request):
+    from . import exchange_service, exchange_views
+    if (exchange_service.allowed(request.user) and request.GET.get("tab") != "devices"
+            and "employee" not in request.GET and "page" not in request.GET):
+        return exchange_views.department_workspace(request)
     devices = devices_for(request.user)
     allowed = [device.pk for device in devices]
     employee = request.GET.get("employee", "")

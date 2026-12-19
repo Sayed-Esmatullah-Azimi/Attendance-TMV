@@ -1,0 +1,25 @@
+<nav class="department-tree" aria-label="Branches and departments">
+        {% for group in groups %}
+            <details{% if picker %} data-branch="{{ group.branch.pk }}"{% endif %}{% if group.open %} open{% endif %}>
+                <summary>
+                    {% if group.branch %}
+                        <a href="?branch={{ group.branch.pk }}"{% if not selected and selected_branch == group.branch %} aria-current="true"{% endif %}>{{ group.branch }}</a>
+                    {% else %}
+                        Shared departments · No branch assigned
+                    {% endif %}
+                </summary>
+                {% if group.nodes %}
+                    <ul>{% for node in group.nodes %}{% include "management/department_node.html" %}{% endfor %}</ul>
+                {% else %}
+                    <p>No departments at this branch.</p>
+                {% endif %}
+                {% if group.other %}
+                    <details><summary>Missing or mismatched department ({{ group.other|length }})</summary>
+                        <ul>{% include "management/tree_employees.html" with people=group.other %}</ul>
+                    </details>
+                {% endif %}
+            </details>
+        {% empty %}
+            <p>No branches or departments yet.</p>
+        {% endfor %}
+    </nav>

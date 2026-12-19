@@ -55,9 +55,16 @@ def check_privilege(operator, job, user, source, role):
             raise Conflict("Cannot remove the last terminal administrator.")
 
 
-def local_templates(assignment, slots, mapping, cipher, require_all=False):
+def local_templates(assignment, slots, mapping, cipher, require_all=False, *, terminal=None):
     saved = {}
     for row in assignment.fingerprints.all():
+        if row.source_serial and (
+            not terminal or digest(row.source_serial.upper()) != terminal.identity
+            or (row.source_pin, row.source_uid) != (assignment.user_id, assignment.uid)
+            or row.valid is False or not row.verified_at
+            or (row.algorithm and row.algorithm != terminal.algorithm())
+        ):
+            raise Conflict("Backup identity, validity or algorithm differs. Review enrollment.")
         if mapping.slots.get(row.finger) != row.slot or row.slot not in slots or cipher is None:
             raise Conflict("Stored fingerprints and live slots disagree. Review enrollment.")
         context = template_context(assignment.pk, assignment.device_id, row.slot)
@@ -87,7 +94,7 @@ def mapped_templates(source, target, assignment, user):
     if user.name.encode(source.connection.encoding) != user.name.encode(target.connection.encoding):
         raise Unsupported("Incompatible terminal name encodings.")
     cipher, _ = template_key()
-    saved = local_templates(assignment, live, source.mapping, cipher)
+    saved = local_templates(assignment, live, source.mapping, cipher, terminal=source)
     names = {slot: name for name, slot in source.mapping.slots.items()}
     result = {}
     for slot, template in live.items():
@@ -143,7 +150,7 @@ def check_target(target, item, user, slots, cipher):
     if any(slots.get(slot) != data for slot, data in present.items()):
         raise Conflict("Destination fingerprint slot conflict.")
     if row:
-        local_templates(row, slots, target.mapping, cipher)
+        local_templates(row, slots, target.mapping, cipher, terminal=target)
     free = target.capacity("fingers")
     if free is not None and free < len(slots) - len(present):
         raise Unsupported("Destination fingerprint capacity exhausted.")
@@ -241,7 +248,7 @@ def persist(target, item, row, user, slots, cipher, operator):
     if row:
         row = DeviceEnrollment.objects.get(pk=row.pk, device=target.device, employee_id=item.employee_id,
                                            uid=row.uid, user_id=row.user_id)
-        local_templates(row, slots, target.mapping, cipher)
+        local_templates(row, slots, target.mapping, cipher, terminal=target)
     else:
         if DeviceEnrollment.objects.filter(device=target.device, employee_id=item.employee_id).exists():
             raise Conflict("Destination assignment changed during transfer.")
@@ -285,7 +292,7 @@ def remove(operator, job, item, source, target):
     slots = target.slots_for(user.uid)
     if signature(item, user, slots, source, target) != item.signature:
         raise Conflict("Destination no longer matches the verified transfer.")
-    local_templates(row, slots, target.mapping, template_key()[0] if slots else None, require_all=True)
+    local_templates(row, slots, target.mapping, template_key()[0] if slots else None, require_all=True, terminal=target)
     if source.find(item.pin):
         plan(operator, job, item, source, target)
         if source.connection.delete_user(uid=item.uid) is False:

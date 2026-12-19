@@ -611,12 +611,53 @@ class FingerprintCapture(models.Model):
         permissions = [("enroll_fingerprint", "Can enroll fingerprints on attendance terminals")]
 
 
+class FingerprintSync(models.Model):
+    device = models.OneToOneField(Device, on_delete=models.CASCADE, related_name="fingerprint_sync")
+    administrator = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
+    enabled = models.BooleanField(default=False)
+    interval = models.PositiveIntegerField("Interval (seconds)", default=3600,
+        validators=[MinValueValidator(60), MaxValueValidator(604800)])
+    serial = models.CharField(max_length=128, blank=True)
+    approved_identity = models.CharField(max_length=64, blank=True)
+    preview = models.CharField(max_length=64, blank=True)
+    request = models.CharField(max_length=16, blank=True)
+    status = models.CharField(max_length=32, default="Pending")
+    message = models.CharField(max_length=200, blank=True)
+    progress = models.PositiveSmallIntegerField(default=0)
+    failures = models.PositiveIntegerField(default=0)
+    report = models.JSONField(default=dict)
+    last_attempt = models.DateTimeField(null=True)
+    last_success = models.DateTimeField(null=True)
+    next_run = models.DateTimeField(null=True)
+    backup = models.CharField(max_length=128, blank=True)
+
+    class Meta:
+        verbose_name = "Fingerprint synchronization"
+        verbose_name_plural = verbose_name
+
+    def __str__(self):
+        return str(self.device)
+
+
 class FingerprintTemplate(models.Model):
     enrollment = models.ForeignKey(DeviceEnrollment, on_delete=models.PROTECT, related_name="fingerprints")
     slot = models.PositiveSmallIntegerField()
     finger = models.CharField(max_length=24)
     captured_at = models.DateTimeField()
     ciphertext = models.BinaryField(editable=False)
+    source_serial = models.CharField(max_length=128, blank=True)
+    source_pin = models.CharField(max_length=64, blank=True)
+    source_uid = models.PositiveIntegerField(null=True)
+    algorithm = models.PositiveIntegerField(null=True)
+    registered_at = models.DateTimeField(null=True)
+    valid = models.BooleanField(null=True)
+    synced_at = models.DateTimeField(null=True)
+    verified_at = models.DateTimeField(null=True)
+    backup_status = models.CharField(max_length=24, default="Saved Locally")
+
+    @property
+    def hand(self):
+        return self.finger.partition("_")[0].title()
 
     class Meta:
         constraints = [
@@ -626,6 +667,59 @@ class FingerprintTemplate(models.Model):
     @property
     def finger_label(self):
         return self.finger.replace("_", " ").capitalize()
+
+
+class TerminalArchive(models.Model):
+    """Last downloaded terminal profile. Credentials are sealed against the enrollment and manifest."""
+    enrollment = models.OneToOneField(DeviceEnrollment, on_delete=models.PROTECT, related_name="archive")
+    serial = models.CharField(max_length=128)
+    algorithm = models.PositiveIntegerField(null=True)
+    manifest = models.JSONField(default=dict)
+    sealed = models.BinaryField(editable=False)
+    downloaded = models.DateTimeField(default=timezone.now)
+    warning = models.CharField(max_length=255, blank=True)
+
+    class Meta:
+        default_permissions = ()
+
+
+class EmployeeExchange(models.Model):
+    """Durable, operator-owned download or local copy with per-registration checkpoints."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    operator = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    source = models.ForeignKey(Device, null=True, on_delete=models.PROTECT)
+    created = models.DateTimeField(auto_now_add=True)
+    updated = models.DateTimeField(auto_now=True)
+    state = models.CharField(max_length=24, default="Scanning")
+    options = models.JSONField(default=dict)
+    message = models.CharField(max_length=255, blank=True)
+    backup = models.CharField(max_length=128, blank=True)
+    cancelled = models.BooleanField(default=False)
+
+    class Meta:
+        default_permissions = ()
+
+
+class ExchangeEntry(models.Model):
+    job = models.ForeignKey(EmployeeExchange, related_name="entries", on_delete=models.CASCADE)
+    device_id = models.PositiveBigIntegerField()
+    key = models.PositiveBigIntegerField()
+    name = models.CharField(max_length=201)
+    pin = models.CharField(max_length=64)
+    employee_id = models.PositiveBigIntegerField(null=True)
+    stamp = models.CharField(max_length=64)
+    status = models.CharField(max_length=32, default="Pending")
+    message = models.CharField(max_length=255, blank=True)
+    target_uid = models.PositiveIntegerField(null=True)
+    writing = models.BooleanField(default=False)
+    fingerprints = models.PositiveIntegerField(default=0)
+    missing = models.PositiveIntegerField(default=0)
+    detail = models.JSONField(default=dict)
+
+    class Meta:
+        default_permissions = ()
+        ordering = ["pk"]
+        constraints = [models.UniqueConstraint(fields=["job", "device_id", "key"], name="unique_exchange_member")]
 
 
 def protect_transfer_history(collector, field, transfers, using):

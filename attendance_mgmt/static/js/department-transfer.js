@@ -1,0 +1,239 @@
+(() => {
+    const root = document.getElementById("department-transfer");
+    const el = id => document.getElementById(id);
+    const out = root.dataset.operation === "out";
+    const device = el("copy-device"), copy = el("copy-employees"), members = el("members");
+    const tree = root.querySelector(".department-tree"), bar = root.querySelector("progress");
+    const phase = el("phase"), review = el("exceptions");
+    const csrf = root.querySelector("[name=csrfmiddlewaretoken]").value;
+    const selected = new Map();
+    let ticket, scope, busy = false, generation = 0;
+
+    function update() {
+        copy.disabled = busy || !device.value || !scope || !(out ? selected.size : ticket);
+    }
+
+    async function request(action, payload = {}) {
+        const headers = {"X-CSRFToken":csrf};
+        if (out) headers["Content-Type"] = "application/json";
+        const response = await fetch(out ? root.dataset.api : device.selectedOptions[0].dataset.url, {
+            method:"POST", mode:"same-origin", headers,
+            body:out ? JSON.stringify({action, ...payload}) : new URLSearchParams({action, ...payload})
+        });
+        if (response.redirected) throw Error("Please sign in again.");
+        const data = await response.json();
+        if (!response.ok) throw Error(data.error || "Unable to check the operation.");
+        return data;
+    }
+
+    device.onchange = async () => {
+        ticket = null;
+        update();
+        if (out) return;
+        const version = ++generation;
+        const status = el("connection");
+        status.dataset.state = "";
+        status.textContent = device.value ? "Connecting…" : "No device selected";
+        el("total").textContent = "—";
+        if (!device.value) return;
+        try {
+            const data = await request("inspect", {selection:"all"});
+            if (version !== generation) return;
+            el("total").textContent = data.total;
+            status.textContent = "Connected";
+            status.dataset.state = "connected";
+            if (data.total) ticket = data.ticket;
+            update();
+        } catch (error) {
+            if (version !== generation) return;
+            status.textContent = error.message;
+            status.dataset.state = "error";
+            device.value = "";
+        }
+    };
+
+    async function loadMembers(person) {
+        const version = ++generation;
+        selected.clear();
+        update();
+        const search = el("member-search"), list = el("member-list"), summary = el("selection");
+        members.inert = true;
+        search.value = "";
+        summary.textContent = "Loading employees…";
+        list.replaceChildren();
+        try {
+            const {rows} = await request("members", scope);
+            if (version !== generation) return;
+            const items = [];
+            function describe() {
+                summary.textContent = rows.length ? selected.size + " selected" : "No employees";
+                update();
+            }
+            for (const row of rows) {
+                const tr = list.insertRow();
+                const box = document.createElement("input");
+                box.type = "checkbox";
+                box.setAttribute("aria-label", "Select " + row.name);
+                box.disabled = !row.selectable;
+                function choose(value) {
+                    box.checked = value && row.selectable;
+                    if (box.checked) selected.set(row.key, row);
+                    else selected.delete(row.key);
+                }
+                choose(row.employee === person);
+                box.onchange = () => { choose(box.checked); describe(); };
+                tr.insertCell().append(box);
+                row.pinCell = tr.insertCell();
+                row.pinCell.textContent = row.pin || "—";
+                for (const value of [row.name, row.count ?? "—"])
+                    tr.insertCell().textContent = value;
+                items.push({tr, choose, row});
+            }
+            search.oninput = () => {
+                const query = search.value.trim().toLowerCase();
+                for (const {row, tr} of items)
+                    tr.hidden = ![row.employee, row.pin, row.name].join(" ").toLowerCase().includes(query);
+            };
+            el("select-members").onclick = () => {
+                for (const item of items) if (!item.tr.hidden) item.choose(true);
+                describe();
+            };
+            el("clear-members").onclick = () => {
+                for (const item of items) item.choose(false);
+                describe();
+            };
+            describe();
+        } catch (error) {
+            if (version === generation) summary.textContent = error.message;
+        } finally {
+            if (version === generation) members.inert = false;
+        }
+    }
+
+    function select(link, person) {
+        const group = link.closest("[data-branch]");
+        const department = Number(new URL(link.href).searchParams.get("department"));
+        if (!department) {
+            group.open = !group.open;
+            return;
+        }
+        scope = {branch:Number(group.dataset.branch), department};
+        tree.querySelector("[aria-current]")?.removeAttribute("aria-current");
+        link.setAttribute("aria-current", "true");
+        const path = [];
+        for (let li = link.closest("li"); li; li = li.parentElement.closest("li")) {
+            path.unshift(li.querySelector("a").textContent);
+            li.closest("details").open = true;
+        }
+        group.open = true;
+        el("department-path").textContent = [group.querySelector("a").textContent, ...path].join(" / ");
+        if (out) loadMembers(person);
+        update();
+    }
+    tree.onclick = event => {
+        const link = event.target.closest("a");
+        if (!link) return;
+        event.preventDefault();
+        if (!busy) select(link);
+    };
+
+    async function restore() {
+        async function process(action, payload) {
+            let job = await request(action, payload);
+            while (["Checking", "Running"].includes(job.state)) {
+                phase.textContent = job.state === "Checking" ? "Checking device…" : "Copying employees…";
+                bar.max = 2 * job.rows.length;
+                bar.value = (job.state === "Checking" ? job.rows.length : bar.max) - job.pending;
+                await new Promise(resolve => setTimeout(resolve, 1500));
+                job = await request("status", {job:job.id});
+            }
+            return job;
+        }
+        const pins = {};
+        for (const row of selected.values()) {
+            if (row.pin) continue;
+            const pin = window.prompt("Enter a terminal PIN for " + row.name + " (employee " + row.employee + ")");
+            if (pin === null) return;
+            if (!pin.trim()) throw Error("Enter a valid terminal PIN.");
+            pins[row.key] = pin.trim();
+        }
+        let result = await process("check", {...scope, pins, keys:[...selected.keys()], devices:[Number(device.value)]});
+        if (result.state === "Review" && result.counts.Ready)
+            result = await process("confirm", {job:result.id, confirmed:true});
+        bar.value = bar.max;
+        phase.textContent = "";
+        for (const row of result.rows) {
+            const member = selected.get(row.key);
+            if (member && ["Transferred","Already Exists"].includes(row.status))
+                member.pinCell.textContent = member.pin = row.pin;
+        }
+        const c = result.counts;
+        const failed = result.rows.filter(row => !["Transferred","Already Exists"].includes(row.status));
+        const warnings = result.rows.filter(row => row.warning);
+        const lines = ["Copied · " + (c.Transferred || 0), "Already on device · " + (c["Already Exists"] || 0),
+            "Skipped or failed · " + failed.length, "Verified fingerprints · " + result.saved];
+        if (warnings.length) lines.push("Credential warnings · " + warnings.length);
+        await summary(result, lines, [...failed, ...warnings]);
+    }
+
+    async function summary(data, lines, exceptions) {
+        const list = review.querySelector("ul");
+        list.replaceChildren();
+        for (const item of exceptions) {
+            const li = document.createElement("li");
+            li.textContent = [item.name, item.pin, item.reason || item.message || item.status].join(" · ");
+            if (item.edit) {
+                const edit = document.createElement("a");
+                edit.href = item.edit;
+                edit.textContent = "Review assignment";
+                li.append(" ", edit);
+            }
+            list.append(li);
+        }
+        review.hidden = !exceptions.length;
+        review.open = false;
+        const failed = !["Finished", "Review"].includes(data.state);
+        if (data.message) lines.push(data.message);
+        const answer = await window.appAlerts.show({title:failed ? "Copy stopped" : "Copy complete",
+            icon:failed ? "error" : exceptions.length ? "warning" : "success",
+            text:lines.join("\n"), showCancelButton:!!exceptions.length, cancelButtonText:"Review exceptions",
+            didOpen:popup => { popup.querySelector(".swal2-html-container").style.whiteSpace = "pre-line"; }});
+        if (answer.dismiss === "cancel") {
+            review.open = true;
+            review.scrollIntoView({block:"nearest"});
+        }
+    }
+
+    copy.onclick = async () => {
+        if (busy || copy.disabled) return;
+        busy = tree.inert = device.disabled = true;
+        if (members) members.inert = true;
+        review.hidden = true;
+        bar.hidden = phase.hidden = false;
+        bar.removeAttribute("value");
+        update();
+        try {
+            if (out) return await restore();
+            const data = await window.employeeDownload.run((action, job) =>
+                request(action, job ? {job, review:1} : {...scope, ticket, reassign:1, review:1}), bar, phase);
+            ticket = null;
+            el("total").textContent = data.total;
+            await window.employeeDownload.report(device.selectedOptions[0].dataset.url, csrf, data, true);
+        } catch (error) {
+            window.appNotify("error", error.message);
+        } finally {
+            busy = tree.inert = device.disabled = false;
+            if (members) members.inert = false;
+            bar.hidden = phase.hidden = true;
+            if (!out && !ticket && device.value) await device.onchange();
+            update();
+        }
+    };
+    if (device.value) device.onchange();
+    if (out && Number(root.dataset.employee)) {
+        const link = [...tree.querySelectorAll("li a")].find(a =>
+            a.closest("[data-branch]").dataset.branch === root.dataset.branch &&
+            new URL(a.href).searchParams.get("department") === root.dataset.department);
+        if (link) select(link, Number(root.dataset.employee));
+    }
+})();

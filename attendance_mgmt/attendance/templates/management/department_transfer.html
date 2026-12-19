@@ -1,0 +1,47 @@
+{% extends "management/base.html" %}
+{% load static %}
+{% block title %}Employee Transfer · AttendFlow{% endblock %}
+{% block style %}<link rel="stylesheet" href="{% static 'css/department-transfer.css' %}?v=3">{% endblock %}
+{% block content %}
+<div id="department-transfer" data-operation="{{ operation }}" data-api="{% url 'exchange_api' %}"
+     data-employee="{{ person.pk }}" data-department="{{ person.department_id }}" data-branch="{{ person.branch_id }}">
+    {% csrf_token %}
+    <header class="page-header"><h2 class="page-title">Employee Transfer</h2></header>
+    {% include "management/transfer_tabs.html" %}
+    <div class="copy-grid">
+        {% if not outbound %}{% include "management/transfer_device.html" %}{% endif %}
+        <section class="panel-card management-panel">
+            <h3>{% if outbound %}Source{% else %}Destination{% endif %} Department</h3>
+            <p id="department-path" aria-live="polite">Select a department</p>
+            {% include "management/department_tree.html" %}
+        </section>
+        {% if outbound %}
+        <div class="department-copy">
+            <section class="panel-card management-panel" id="members">
+                <input type="search" id="member-search" placeholder="Search employee ID, PIN or name" aria-label="Search employee ID, PIN or name">
+                <div class="management-actions">
+                    <button type="button" class="btn btn-secondary btn-sm" id="select-members">Select All</button>
+                    <button type="button" class="btn btn-secondary btn-sm" id="clear-members">Deselect All</button>
+                    <span id="selection" role="status"></span>
+                </div>
+                <div class="table-wrap">
+                    <table class="management-table">
+                        <thead><tr><th aria-label="Select"></th><th>User ID</th><th>Employee Name</th><th>Fingerprints</th></tr></thead>
+                        <tbody id="member-list"></tbody>
+                    </table>
+                </div>
+            </section>
+            {% include "management/transfer_device.html" %}
+        </div>
+        {% endif %}
+    </div>
+    <div class="copy-actions">
+        <span role="status" id="phase"></span>
+        <progress hidden aria-label="Copy progress"></progress>
+        <button type="button" class="btn" id="copy-employees" disabled>Copy Employees</button>
+    </div>
+    <details id="exceptions" hidden><summary>Review exceptions</summary><ul></ul></details>
+</div>
+<script src="{% static 'js/download-progress.js' %}?v=2" defer></script>
+<script src="{% static 'js/department-transfer.js' %}?v=3" defer></script>
+{% endblock %}

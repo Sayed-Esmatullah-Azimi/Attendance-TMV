@@ -1,0 +1,50 @@
+<dialog class="employee-download" aria-label="Download Employees">
+    <form action="{% url 'download_employees' device.pk %}" method="post">
+        {% csrf_token %}
+        <header><h2>Download Employees</h2><span data-count aria-live="polite"></span></header>
+        <div class="download-grid">
+            <section>
+                <strong class="download-device">{{ device.name }}</strong>
+                <p data-connection aria-live="polite">Connecting…</p>
+                <h3>Destination Department</h3>
+                {% include "management/department_tree.html" %}
+                <strong data-path></strong>
+                {% if perms.attendance.change_employee %}
+                <label data-move hidden><input type="checkbox"> Reassign existing employees to this department</label>
+                {% endif %}
+            </section>
+            {% for key, label in panels %}
+            <section data-panel="{{ key }}">
+                <h3>{{ label }} <span data-total>0</span></h3>
+                <input type="search" placeholder="Search name or User ID" aria-label="Search {{ label }}" autocomplete="off">
+                <div class="download-tools">
+                    <button type="button" data-select>Select All</button>
+                    <button type="button" data-clear>Deselect All</button>
+                    <button type="button" data-invert>Invert Selection</button>
+                </div>
+                <div class="download-list">
+                    <table aria-label="{{ label }}">
+                        <thead><tr><th aria-label="Select"></th><th>User ID</th><th>Name</th><th title="Last verified local count for this device. A dash means unknown.">Fingers</th></tr></thead>
+                        <tbody></tbody>
+                    </table>
+                    <p data-empty>Loading…</p>
+                </div>
+            </section>
+            {% endfor %}
+        </div>
+        <details data-review hidden><summary></summary><ul></ul></details>
+        <div class="download-options">
+            <label><input type="radio" name="scope" value="all" checked> All Users</label>
+            <label><input type="radio" name="scope" value="new"> New Users</label>
+            <label><input type="radio" name="scope" value="selected"> Selected Users</label>
+            <label><input type="checkbox" data-fingers checked> Include Fingerprints</label>
+        </div>
+        <progress hidden aria-label="Download progress" max="100"></progress>
+        <div hidden role="status"></div>
+        <footer>
+            <button type="button" class="btn btn-secondary" data-browse>Browse Users in Device</button>
+            <button type="submit" class="btn" disabled>Download</button>
+            <button type="button" class="btn btn-secondary" data-cancel>Close</button>
+        </footer>
+    </form>
+</dialog>

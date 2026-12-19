@@ -175,6 +175,7 @@
 
             </script>
         </div>
+        {% if user.is_superuser %}{% include "management/fingerprint_panel.html" with state=backup %}{% endif %}
         {% if role_rows %}
             <details class="panel-card management-panel">
                 <summary>Employee roles · {{ device.name }}</summary>

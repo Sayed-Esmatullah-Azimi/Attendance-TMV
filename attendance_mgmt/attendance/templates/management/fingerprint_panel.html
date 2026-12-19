@@ -1,0 +1,19 @@
+<section class="panel-card management-panel">
+<h3>Fingerprint Synchronization · {{ state.device.name }} · {{ state.device.ip }}</h3>
+<p>{{ state.status|default:"Pending" }} · {{ state.message }} {{ state.serial }}</p>
+{% if state.status == "Synchronizing" or state.status == "Pending" and state.request %}<progress data-busy value="{{ state.progress }}" max="100"></progress>{% endif %}
+{% with r=state.report %}{% if r %}
+<p>Device users {{ r.users }} · Templates {{ r.total|default_if_none:"Unknown" }} · Verified backups {{ r.saved }} · Missing locally {{ r.missing }} · Matched {{ r.matched }} · Unmatched {{ r.unmatched }} · Conflicts {{ r.conflicts }} · Unsupported {{ r.unsupported }} · Failed attempts {{ state.failures }}</p>
+<p>Last success {{ state.last_success|default:"—" }} · {{ state.backup }}</p>
+{% if r.selective %}<p>Selective scan. Unverified users excluded.</p>{% endif %}
+<details><summary>Review details</summary>
+{% for item in r.issues %}<p>UID {{ item.uid }} · {{ item.reason }}</p>{% endfor %}
+{% for item in r.pending %}<p>Employee {{ item.employee }} · {{ item.finger }} · Slot {{ item.slot }}</p>{% endfor %}
+</details>{% endif %}{% endwith %}
+<form method="post" data-backup action="{% url 'fingerprint_report' %}" class="management-actions">{% csrf_token %}
+<input type="hidden" name="device" value="{{ state.device_id }}">
+{% if state.enabled %}<button class="btn" name="action" value="sync">Sync Fingerprints</button>
+{% else %}<button class="btn" name="action" value="preview">Preview inventory</button>
+{% if state.token %}<input type="hidden" name="token" value="{{ state.token }}">
+<button class="btn" name="action" value="approve">Approve &amp; enable backups</button>{% endif %}{% endif %}
+<a href="{% url 'fingerprint_report' %}">View Synchronization Report</a></form></section>

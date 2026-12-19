@@ -1,0 +1,20 @@
+<section class="panel-card management-panel">
+<h3>Fingerprints · {{ finger_count }} distinct fingers saved locally</h3>
+<div class="exchange-hands">
+{% for side, shapes in hands %}
+<figure><svg viewBox="0 0 120 144" role="img" aria-label="{{ side|capfirst }} hand">
+<g {% if side == "right" %}transform="translate(120 0) scale(-1 1)"{% endif %}>
+<path d="M5 80 H77 L91 94 Q85 110 69 122 L68 139 H22 L21 121 Q4 108 5 80" stroke="none"/>
+{% for name,x,y,active in shapes %}<path d="M{{ x }} {{ y }} {% if name == 'thumb' %}L80 98{% else %}V84{% endif %}"{% if active %} class="registered"{% endif %}><title>{{ name }}{% if active %} · saved{% endif %}</title></path>{% endfor %}
+</g></svg><figcaption>{{ side|capfirst }}</figcaption></figure>
+{% endfor %}
+</div>
+<div class="table-wrap"><table class="management-table">
+<thead><tr><th>Source device</th><th>PIN</th><th>Registration</th><th>Local fingerprints</th><th>Last download</th><th>Available for transfer</th></tr></thead>
+<tbody>{% for row in enrollments %}
+<tr><td>{{ row.device.name }}</td><td>{{ row.user_id|default:"—" }}</td><td>{{ row.registration_status }}</td>
+<td>{% for fp in row.fingerprints.all %}<div>{{ fp.finger_label }} · {{ fp.backup_status }} {{ fp.synced_at|date:"Y-m-d H:i" }}</div>{% empty %}No local fingerprints{% endfor %}</td>
+<td>{{ row.archive.downloaded|date:"Y-m-d H:i"|default:"—" }}</td>
+<td>{% if row.transfer_problem %}{{ row.transfer_problem }}{% elif user.is_superuser %}<a href="{% url 'local_transfer' %}?employee={{ employee.pk }}">Ready · Local Database</a>{% else %}Ready{% endif %}</td></tr>
+{% empty %}<tr><td colspan="6">Pending registration</td></tr>{% endfor %}</tbody></table></div>
+</section>

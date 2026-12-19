@@ -1,0 +1,70 @@
+{% extends "management/base.html" %}
+{% load static %}
+{% block title %}Employee exchange · AttendFlow{% endblock %}
+{% block style %}<link rel="stylesheet" href="{% static 'css/exchange.css' %}?v=4">{% endblock %}
+{% block content %}
+<div id="exchange" data-api="{% url 'exchange_api' %}">
+{% csrf_token %}
+<header class="page-header">
+<div><h2 class="page-title">Transfer reports &amp; advanced options</h2>
+</div>
+<nav class="management-actions">
+<a class="btn btn-secondary" href="{% url 'employee_transfer' %}">Back to Employee Transfer</a></nav>
+</header>
+<div class="exchange-layout">
+<aside>
+<section class="panel-card management-panel department-workspace">
+<h3>Filter employees</h3>
+<input type="search" id="unit-search" placeholder="Find branch or department" aria-label="Find branch or department">
+<nav class="department-tree" id="unit-tree" aria-label="Departments">
+{% for group in groups %}
+<details data-branch="{{ group.branch.pk }}"{% if group.open %} open{% endif %}>
+<summary><a href="?branch={{ group.branch.pk }}">{{ group.branch }}</a></summary>
+<ul>{% for node in group.nodes %}{% include "management/department_node.html" %}{% endfor %}</ul>
+</details>
+{% endfor %}
+</nav>
+<p id="unit-path" aria-live="polite">All branches</p>
+<button class="btn btn-secondary btn-sm" id="clear-unit">Clear filter</button>
+</section>
+<section class="panel-card management-panel"><h3>Copy to devices</h3>
+<div id="targets">{% for target in devices %}<label><input type="checkbox" value="{{ target.pk }}"> {{ target.name }} · {{ target.ip }}</label>{% endfor %}</div>
+<small>Copy preserves the local archive. Use Device to Device for an authorized Move.</small></section>
+</aside>
+<main class="panel-card management-panel">
+<div class="management-actions"><strong id="phase" role="status"></strong><button id="reload-list" class="btn btn-secondary btn-sm">Local employees</button></div>
+<p role="alert" id="notice"></p>
+<progress id="meter" value="0" max="100" hidden></progress>
+<div class="management-actions">
+<button class="btn btn-secondary" id="cancel" hidden>Cancel operation</button>
+<button class="btn btn-secondary" id="resume" hidden>Resume interrupted operation</button>
+<button class="btn btn-secondary" id="retry" hidden>Retry Failed</button>
+<button class="btn" id="confirm" hidden>Confirm compatible copies</button>
+</div>
+<div id="stats"></div>
+<div id="choose" hidden>
+<div class="management-actions">
+<button id="select" class="btn btn-secondary btn-sm">Select all visible</button>
+<button id="clear" class="btn btn-secondary btn-sm">Deselect all</button>
+<span id="selected"></span></div>
+<div class="management-actions">
+<button class="btn" id="action">Preview compatibility</button>
+</div></div>
+<input type="search" id="find" placeholder="Search name, employee ID or PIN" aria-label="Search employees">
+<div class="table-wrap" role="region" aria-label="Employee roster" tabindex="0">
+<table class="management-table"><thead><tr>
+<th>Select</th><th>Employee</th><th>PIN</th><th>UID</th><th>Role</th><th>Fingers</th><th>Card</th><th>Password</th><th>Local ID</th><th>Status</th>
+</tr></thead><tbody id="roster"></tbody></table></div>
+<p id="footnote"></p>
+<details><summary>Technical details</summary><p id="technical"></p>
+<p>A partial download cannot be restored.</p></details>
+</main>
+</div>
+<section class="panel-card management-panel"><h3>Operation history</h3>
+<div id="history">{% for job in history %}<button class="btn btn-secondary btn-sm" data-job="{{ job.pk }}" {% if job.source_id and job.options.fill_missing %}data-download-url="{% url 'download_employees' job.source_id %}"{% endif %}>View detailed report · {{ job.created|date:"Y-m-d H:i" }} · {{ job.state }}</button>{% empty %}<small>No previous operations</small>{% endfor %}</div>
+</section>
+</div>
+{{ local|json_script:"local-data" }}
+<script src="{% static 'js/download-progress.js' %}?v=6" defer></script>
+<script src="{% static 'js/exchange.js' %}?v=5" defer></script>
+{% endblock %}
