@@ -1,11 +1,12 @@
 """Background download and copy. Only the copy path has terminal write operations."""
 from collections import Counter
+from contextlib import contextmanager
 from datetime import timedelta
 from threading import Thread
 from time import monotonic
 
 from django.core.exceptions import PermissionDenied
-from django.db import DatabaseError, IntegrityError, close_old_connections, transaction
+from django.db import DatabaseError, IntegrityError, close_old_connections, connection, transaction
 from django.utils import timezone
 from django.views.decorators.debug import sensitive_variables
 from zk.user import User
@@ -118,19 +119,43 @@ def roster(job, t, directory=None):
 
 def stage(job, label, done=0, total=0):
     if job.state == "Downloading":
+        if job.options.get("stage") != label:
+            job.options["stage_started"] = timezone.now().timestamp()
         job.options.update(stage=label, stage_done=done, stage_total=total)
         job.save(update_fields=["options", "updated"])
 
 
-def read_fingers(job, t, authorized, verify=None):
-    label = "Verifying fingerprints" if verify is not None else "Reading fingerprints"
+@contextmanager
+def timed(job, name):
+    started = monotonic()
+    try:
+        yield
+    finally:
+        metrics = job.options.setdefault("timings_ms", {})
+        metrics[name] = metrics.get(name, 0) + round((monotonic() - started) * 1000)
+
+
+def read_fingers(job, t, authorized, verify=None, *, index=None, expected=None):
+    label = "Verifying fingerprints" if verify is not None else "Retrieving fingerprints"
     stage(job, label, 0, len(authorized) if verify is not None or authorized != set(t.by_uid) else 0)
     last = monotonic()
     done = 0
+    essential = job.options.get("essential")
+
+    def advance(checked, total):
+        nonlocal last
+        now = monotonic()
+        if checked == 0 or checked == total or now - last >= .5:
+            stage(job, label, checked, total)
+            last = now
+            return guard(job)
+        return True
 
     def proceed():
         nonlocal last, done
         now = monotonic()
+        if essential:
+            return advance(0, 0) if now - last >= .5 else True
         if now - last >= 1:
             stage(job, label, done, len(authorized))
             last = now
@@ -140,7 +165,9 @@ def read_fingers(job, t, authorized, verify=None):
     if not guard(job):
         return {}
     # Only use a bulk second read if both passes authorize the entire directory.
-    return collect(t, authorized, proceed, verify=verify)
+    with timed(job, "verification" if verify is not None else "retrieval"):
+        return collect(t, authorized, proceed, verify=verify, index=index, expected=expected,
+                       advance=advance if essential else None)
 
 
 def inspect_source(device):
@@ -189,7 +216,8 @@ def download_all(job, terminal, serial):
         if terminal_identity(terminal.connection) != terminal.identity:
             raise Conflict("Source device changed before saving.")
         stage(job, "Saving employees")
-        commit_people(job, terminal, pending, guard, problem)
+        with timed(job, "save_employees"):
+            commit_people(job, terminal, pending, guard, problem)
         pending = list(job.entries.filter(status="Pending"))
     if pending and guard(job):
         read_source(job, terminal, pending, serial)
@@ -288,10 +316,14 @@ def read_source(job, t, entries, serial):
     if authorized != set(t.by_uid):
         authorized = set(selected)
     selective = len(authorized) != len(t.users) or authorized != set(t.by_uid)
-    first = read_fingers(job, t, authorized)
+    essential = job.options.get("essential")
+    positions = {} if essential and selective and evidence.ranged_reader(t.connection) else None
+    first = read_fingers(job, t, authorized, index=positions)
     if not guard(job):
         return
-    t.refresh(roster_only=True)
+    stage(job, "Rechecking employee identity")
+    with timed(job, "roster_recheck"):
+        t.refresh(roster_only=True)
     directory = Directory(t)
     for uid in authorized - set(selected):
         if uid not in t.by_uid or not entry_for(job, t, directory, t.by_uid[uid]).employee_id:
@@ -308,14 +340,20 @@ def read_source(job, t, entries, serial):
         return
     if not selective and len(authorized) == len(t.users) and authorized == set(t.by_uid):
         stage(job, "Verifying fingerprints")
-        second = collect(t, authorized, lambda: guard(job))
+        with timed(job, "verification"):
+            if essential:
+                with evidence.bounded_socket(t.connection):
+                    second = collect(t, authorized, lambda: guard(job))
+            else:
+                second = collect(t, authorized, lambda: guard(job))
+    elif essential and not any(group.slots for group in first.values()):
+        second = first
     else:
-        second = read_fingers(job, t, authorized, first)
+        second = read_fingers(job, t, authorized, first, expected=positions)
     if not guard(job):
         return
     if terminal_identity(t.connection) != t.identity:
         raise Conflict("Device serial changed.")
-    essential = job.options.get("essential")
     stage(job, "Saving fingerprints" if essential else "Saving employees")
     cipher = template_key()[0] if not essential or any(g.slots for g in first.values()) else None
     rows = list(selected.values())
@@ -345,7 +383,8 @@ def read_source(job, t, entries, serial):
             return
         chunk = rows[start:start + size]
         try:
-            persist(chunk)
+            with timed(job, "save_fingerprints"):
+                persist(chunk)
         except Exception:
             if not essential:
                 raise
@@ -513,9 +552,22 @@ def process(job, device, entries):
     if Device.objects.filter(ip=device.ip).exclude(pk=device.pk).exists():
         raise Conflict("Duplicate terminal address.")
     if job.options.get("essential"):
+        started = monotonic()
         with download_picker.session(device, job.options) as t:
-            serial = check_device(t)
-            download_all(job, t, serial)
+            job.options.setdefault("timings_ms", {})["session_and_roster"] = round((monotonic() - started) * 1000)
+            # Count native SDK protocol commands without logging their contents.
+            send = getattr(t.connection, "_ZK__send_command", None)
+            if send:
+                def measured_send(*args, **kwargs):
+                    job.options["sdk_commands"] = job.options.get("sdk_commands", 0) + 1
+                    return send(*args, **kwargs)
+                t.connection._ZK__send_command = measured_send
+            try:
+                serial = check_device(t)
+                download_all(job, t, serial)
+            finally:
+                if send:
+                    t.connection._ZK__send_command = send
         return
     recovery = None
     if job.options.get("department_copy") and job.state == "Running":
@@ -564,7 +616,9 @@ def run(pk):
                 job.state = "Cancelled"
                 job.save(update_fields=["state", "updated"])
                 return
-            if job.source_id and job.state in ("Running", "Downloading") and not job.backup:
+            essential = job.options.get("essential")
+            if (job.source_id and job.state in ("Running", "Downloading") and not job.backup
+                    and (not essential or job.options.get("reassign"))):
                 stage(job, "Backing up database")
                 job.backup = backup_database("before-employee-download")
                 job.save(update_fields=["backup"])
@@ -577,7 +631,19 @@ def run(pk):
                     continue
                 try:
                     stage(job, "Connecting and reading employees")
-                    process(job, Device.objects.get(pk=key), list(pending))
+                    queries = 0
+                    def count_query(execute, sql, params, many, context):
+                        nonlocal queries
+                        queries += 1
+                        return execute(sql, params, many, context)
+                    started = monotonic()
+                    try:
+                        with connection.execute_wrapper(count_query):
+                            process(job, Device.objects.get(pk=key), list(pending))
+                    finally:
+                        if essential:
+                            job.options["db_queries"] = queries
+                            job.options.setdefault("timings_ms", {})["processing"] = round((monotonic()-started)*1000)
                 except Exception as exc:
                     status, message = problem(exc)
                     pending.update(status=status, message=message)
@@ -601,7 +667,7 @@ def run(pk):
         finally:
             if job.options.get("session"):
                 download_picker.release(job.options["session"])
-        job.save(update_fields=["state", "message", "updated"])
+        job.save(update_fields=["state", "message", "updated", "options"])
 
 
 def worker(pk):

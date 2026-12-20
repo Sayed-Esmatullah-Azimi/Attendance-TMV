@@ -1,5 +1,6 @@
 """Evidence shared by download, recovery, enrollment and transfer. Never log a Finger."""
 from collections import Counter
+from contextlib import contextmanager
 from struct import pack, unpack_from
 
 from django.views.decorators.debug import sensitive_variables
@@ -32,7 +33,7 @@ def problem(raw, version, *, native=False):
 
 
 @sensitive_variables()
-def read_slot(conn, uid, slot):
+def read_slot(conn, uid, slot, *, attempts=3):
     """Return (record, device supplied validity). Never trust pyzk's synthetic 1."""
     framed = getattr(conn, "get_user_template_record", None)
     if callable(framed):
@@ -48,7 +49,7 @@ def read_slot(conn, uid, slot):
         return conn.get_user_template(uid, slot), False
     # pyzk 0.9 get_user_template() strips one byte and sometimes six more.
     # Read the same command without trimming any bytes inside the declared payload.
-    for _ in range(3):
+    for _ in range(attempts):
         conn._ZK__send_command(88, pack("<hb", uid, slot), 1032)
         wire = conn._ZK__recieve_chunk()
         if wire is None:
@@ -59,6 +60,8 @@ def read_slot(conn, uid, slot):
                 or not (not trailer or len(trailer) == 1 or len(trailer) == 7 and trailer[:6] == bytes(6))):
             raise ValueError("Truncated or unsupported single-slot response.")
         return Finger(uid, slot, 1, wire[:size]), False
+    if attempts == 1:
+        raise RangeError("Terminal did not return a verifiable slot response.")
     return None, False
 
 
@@ -71,8 +74,47 @@ class RangeError(ValueError):
     """Only fixed diagnostic messages may cross the worker boundary."""
 
 
+@contextmanager
+def bounded_socket(conn, seconds=3):
+    sock = getattr(conn, "_ZK__sock", None)
+    if not hasattr(sock, "gettimeout"):
+        yield
+        return
+    previous = sock.gettimeout()
+    previous_reader = getattr(conn, "_ZK__recieve_raw_data", None)
+    sock.settimeout(min(previous, seconds) if previous else seconds)
+    if previous_reader:
+        conn._ZK__recieve_raw_data = lambda size: receive_exact(sock, size)
+    try:
+        yield
+    finally:
+        if previous_reader:
+            conn._ZK__recieve_raw_data = previous_reader
+        sock.settimeout(previous)
+
+
+def receive_exact(sock, size):
+    data = bytearray()
+    while len(data) < size:
+        part = sock.recv(size - len(data))
+        if not part:
+            raise RangeError("Connection closed during a fingerprint response.")
+        data.extend(part)
+    return bytes(data)
+
+
+def read_range_once(conn, start, size):
+    response = conn._ZK__send_command(1504, pack("<ii", start, size), size + 32)
+    if response.get("code") == const.CMD_DATA and conn._ZK__tcp_length == size + 8:
+        data = conn._ZK__data
+        return data + receive_exact(conn._ZK__sock, max(0, size - len(data)))
+    if response.get("code") == const.CMD_PREPARE_DATA:
+        return conn._ZK__recieve_chunk()
+    raise RangeError("Unsupported fingerprint range response.")
+
+
 @sensitive_variables()
-def selected_records(conn, requested, proceed):
+def selected_records(conn, requested, proceed, *, index=None, expected=None, advance=None):
     """pyzk 0.9 TCP. Read directory metadata, skip unselected bodies at the terminal.
 
     Ask for the ACK header alone, so an unexpected inline directory cannot be
@@ -84,16 +126,12 @@ def selected_records(conn, requested, proceed):
     ack = conn._ZK__send_command(1503, pack("<bhii", 1, const.CMD_DB_RRQ, const.FCT_FINGERTMP, 0), 8)
     if ack.get("code") != const.CMD_ACK_OK or conn._ZK__tcp_length != 21:
         raise RangeError("Terminal does not support bounded fingerprint reads.")
-    header = bytearray()
-    while len(header) < 13:
-        part = conn._ZK__sock.recv(13 - len(header))
-        if not part:
-            raise ConnectionError("Incomplete buffer acknowledgement.")
-        header.extend(part)
+    header = receive_exact(conn._ZK__sock, 13)
     size = unpack_from("<I", header, 1)[0]
 
     def read(start, length):
-        result = conn._ZK__read_chunk(start, length)
+        result = (read_range_once(conn, start, length) if advance is not None
+                  else conn._ZK__read_chunk(start, length))
         if not result or len(result) != length:
             raise RangeError("Short fingerprint range.")
         return result
@@ -103,9 +141,27 @@ def selected_records(conn, requested, proceed):
             raise RangeError("Invalid terminal directory bounds.")
         if unpack_from("<I", read(0, 4))[0] != size - 4:
             raise RangeError("Directory size mismatch.")
+        if index is not None:
+            index["shape"] = (count, size)
+        if expected is not None:
+            if expected.get("shape") != (count, size):
+                raise RangeError("Fingerprint directory changed during verification.")
+            positions = [(key, offset, length) for key, (offset, length) in expected.items()
+                         if key != "shape" and key[1] in requested.get(key[0], ())]
+            for step, ((uid, slot), offset, length) in enumerate(positions):
+                if not advance(step, len(positions)):
+                    raise InterruptedError("Read cancelled.")
+                frame = read(offset, 6)
+                if unpack_from("<HHbb", frame) != (length, uid, slot, 1):
+                    raise RangeError("Selected fingerprint moved or changed during verification.")
+                yield Finger(uid, slot, 1, read(offset + 6, length - 6))
+            advance(len(positions), len(positions))
+            return
         offset = 4
         seen = set()
-        for _ in range(count):
+        for step in range(count):
+            if advance is not None and not advance(step, count):
+                raise InterruptedError("Read cancelled.")
             if offset + 6 > size:
                 raise RangeError("Truncated directory header.")
             length, uid, slot, valid = unpack_from("<HHbb", read(offset, 6))
@@ -118,10 +174,14 @@ def selected_records(conn, requested, proceed):
                     seen.add(uid)
                 # Do not fetch invalid, unselected or unmapped biometric payloads.
                 raw = read(offset + 6, length - 6) if valid == 1 and slot in range(10) else b""
+                if index is not None and raw:
+                    index[uid, slot] = (offset, length)
                 yield Finger(uid, slot, valid, raw)
             offset += length
         if offset != size:
             raise RangeError("Unexpected trailing directory records.")
+        if advance is not None:
+            advance(count, count)
     finally:
         conn.free_data()
 

@@ -20,8 +20,10 @@
                 bar.max = data.stage_total || total;
                 bar.value = data.stage_total ? data.stage_done : processed;
                 bar.setAttribute("aria-label", data.stage_total ? stage : "Employees processed");
-                lines.push(processed + " / " + total + " employees · " + percent + "% completed");
+                if (!data.stage_total) lines.push(processed + " / " + total + " employees · " + percent + "% completed");
             }
+            if (data.stage_elapsed >= 8 && ["Retrieving fingerprints", "Verifying fingerprints"].includes(stage))
+                lines.push("Waiting for the terminal's fingerprint responses");
             lines.push(fingerprints + " fingerprints saved", duration(elapsed || 0) + " elapsed");
             if (stage === "Saving employees") {
                 saving ??= {elapsed, processed};

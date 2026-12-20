@@ -3,12 +3,14 @@ import json
 import os
 import unicodedata
 from collections import Counter, defaultdict
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 
 from django.db import connection, transaction
 from django.utils import timezone
 from django.views.decorators.debug import sensitive_variables
 from zk.user import User
+from zk.exception import ZKNetworkError
 
 from . import fingerprint_evidence as evidence, roles
 from .branch_assignments import INACTIVE
@@ -246,7 +248,7 @@ class Samples:
         # Even a partial directory can provide independent evidence for one slot.
         self.attested.intersection_update(second.attested)
         if self != second:
-            self.problem = "Fingerprint reads differed. Only identical slots saved."
+            self.problem = second.problem or self.problem or "Fingerprint reads differed. Only identical slots saved."
             for slot, raw in list(self.slots.items()):
                 if second.slots.get(slot) != raw:
                     self.slots.pop(slot)
@@ -269,7 +271,7 @@ def describe_samples(group):
 
 
 @sensitive_variables()
-def collect(t, uids, proceed=lambda: True, *, verify=None):
+def collect(t, uids, proceed=lambda: True, *, verify=None, index=None, expected=None, advance=None):
     """Never bulk-read a mixed roster without authorization for every identity."""
     output = {uid: Samples({}) for uid in uids}
     if not output:
@@ -304,7 +306,8 @@ def collect(t, uids, proceed=lambda: True, *, verify=None):
 
     if full and verify is None:
         try:
-            data = conn.get_templates()
+            with evidence.bounded_socket(conn) if advance is not None else nullcontext():
+                data = conn.get_templates()
             if len(data) != conn.fingers or any(r.uid not in output for r in data):
                 raise ValueError
             for record in data:
@@ -318,10 +321,17 @@ def collect(t, uids, proceed=lambda: True, *, verify=None):
         requested = {uid: names if verify is None else names.intersection(verify[uid].slots)
                      for uid in output}
         try:
-            for record in evidence.selected_records(conn, requested, proceed):
-                add(record, record.uid, record.fid)
+            with evidence.bounded_socket(conn) if advance is not None else nullcontext():
+                for record in evidence.selected_records(conn, requested, proceed, index=index,
+                                                        expected=expected, advance=advance):
+                    add(record, record.uid, record.fid)
         except evidence.RangeError as error:
             return {uid: Samples({}, str(error)) for uid in output}
+        except (ZKNetworkError, OSError) as error:
+            message = ("Terminal timed out reading fingerprint data."
+                       if isinstance(error, TimeoutError) or isinstance(error.__context__, TimeoutError)
+                       else "Connection interrupted reading fingerprints.")
+            return {uid: Samples({}, message) for uid in output}
         except Exception:
             return {uid: Samples({}, "Bounded fingerprint read failed.") for uid in output}
         for group in output.values():
@@ -338,15 +348,28 @@ def collect(t, uids, proceed=lambda: True, *, verify=None):
                 continue
             # Mixed directories never become complete backups. Re-read every
             # candidate byte-for-byte, without re-probing absent slots.
-            for slot in (range(10) if verify is None else verify[uid].slots):
+            slots = (sorted(names) if advance is not None else range(10)) if verify is None else verify[uid].slots
+            for slot in slots:
+                if advance is not None and not proceed():
+                    return output
                 try:
-                    record, attested = evidence.read_slot(conn, uid, slot)
+                    with evidence.bounded_socket(conn) if advance is not None else nullcontext():
+                        record, attested = (evidence.read_slot(conn, uid, slot, attempts=1)
+                                            if advance is not None else evidence.read_slot(conn, uid, slot))
                     if record:
                         add(record, uid, slot, attested)
+                except evidence.RangeError as error:
+                    group.problem = str(error)
+                    group.missing += 1
                 except (ValueError, IndexError):
                     group.rejected[slot] = "Malformed, truncated or unsupported selective response."
                     group.problem = group.rejected[slot]
                     group.missing += 1
+                except (ZKNetworkError, OSError) as error:
+                    group.problem = ("Terminal timed out reading fingerprint slot."
+                                     if isinstance(error, TimeoutError) or isinstance(error.__context__, TimeoutError)
+                                     else "Connection interrupted reading fingerprint slot.")
+                    break
                 except Exception:
                     group.problem = "Fingerprint read interrupted. Retry download."
                     break

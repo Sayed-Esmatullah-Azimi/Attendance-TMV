@@ -164,3 +164,51 @@ class RecoveryTests(TerminalCase):
         for device in [self.source, self.target]:
             self.assertContains(response, device.ip)
         self.assertContains(response, "Verification Required", count=2)
+
+    def test_selective_verification_reads_indexed_owner_and_never_reads_moved_payload(self):
+        records = [Finger(99, 0, 1, b"private"), Finger(81, 1, 1, b"selected")]
+        conn = object.__new__(ZK)
+        conn.tcp, conn.fingers = True, len(records)
+        conn.free_data = lambda: None
+        calls = []
+
+        def load_buffer():
+            payload = b"".join(record.repack() for record in records)
+            buffer = pack("<I", len(payload)) + payload
+            conn._ZK__tcp_length = 21
+            stream = BytesIO(b"\0" + pack("<I", len(buffer)) + bytes(8))
+            class Socket:
+                recv = stream.read
+            conn._ZK__sock = Socket()
+            def send(command, arguments, size):
+                if command == 1503:
+                    return {"code": const.CMD_ACK_OK}
+                from struct import unpack
+                offset, length = unpack("<ii", arguments)
+                calls.append((offset,length))
+                conn._ZK__data = buffer[offset:offset+length]
+                conn._ZK__tcp_length = length + 8
+                return {"code": const.CMD_DATA}
+            conn._ZK__send_command = send
+            calls.clear()
+
+        load_buffer()
+        index = {}
+        advance = lambda *_: True
+        first = list(evidence.selected_records(conn, {81: {1}}, lambda: True, index=index, advance=advance))
+        self.assertEqual([r.template for r in first], [b"selected"])
+        self.assertEqual(calls, [(0, 4), (4, 6), (17, 6), (23, 8)])
+        load_buffer()
+        self.assertEqual([r.template for r in evidence.selected_records(
+            conn, {81: {1}}, lambda: True, expected=index, advance=advance)], [b"selected"])
+        self.assertEqual(calls, [(0, 4), (17, 6), (23, 8)])
+        records[1] = Finger(25, 1, 1, b"unwanted")
+        load_buffer()
+        with self.assertRaisesRegex(evidence.RangeError, "moved or changed"):
+            list(evidence.selected_records(conn, {81: {1}}, lambda: True, expected=index, advance=advance))
+        self.assertEqual(calls, [(0, 4), (17, 6)])
+        load_buffer()
+        with self.assertRaises(InterruptedError):
+            list(evidence.selected_records(conn, {81: {1}}, lambda: True,
+                                           advance=lambda *_: False))
+        self.assertEqual(calls, [(0, 4)])

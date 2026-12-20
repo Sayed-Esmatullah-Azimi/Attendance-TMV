@@ -18,7 +18,7 @@ from .test_fingerprint import FakeTerminal, RAW_TEST_TEMPLATE
 try:
     from playwright.sync_api import expect, sync_playwright
 except ImportError:
-    sync_playwright = None
+    expect = sync_playwright = None
 
 
 @skipUnless(sync_playwright and os.environ.get("ATTENDANCE_RUN_BROWSER_TESTS") == "1",
