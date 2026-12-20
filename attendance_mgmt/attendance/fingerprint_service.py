@@ -209,7 +209,7 @@ def check_saved_slot(enrollment_id, finger, slot):
 
 
 @sensitive_variables()
-def store_template(run, plaintext, cipher):
+def store_template(run, plaintext, cipher, origin=None):
     nonce = os.urandom(12)
     context = template_context(run.enrollment_id, run.enrollment.device_id, run.slot)
     ciphertext = nonce + cipher.encrypt(nonce, plaintext, context)
@@ -218,12 +218,14 @@ def store_template(run, plaintext, cipher):
         if enrollment.user_id != run.pin or enrollment.uid != run.enrollment.verified_uid or cancelled(run):
             raise CaptureCancelled
         check_saved_slot(enrollment.pk, run.finger, run.slot)
+        if origin and (enrollment.registration_status != "Verified" or enrollment.uid != origin["source_uid"]):
+            raise CaptureCancelled
         stored, _ = FingerprintTemplate.objects.update_or_create(
             enrollment=enrollment, slot=run.slot,
             defaults={"finger": run.finger, "ciphertext": ciphertext, "captured_at": timezone.now(),
                       "source_serial": "", "source_pin": "", "source_uid": None, "algorithm": None,
                       "registered_at": None, "valid": None, "synced_at": None, "verified_at": None,
-                      "backup_status": "Saved Locally"},
+                      "backup_status": "Pending Verification", **(origin or {})},
         )
         stored.refresh_from_db(fields=["ciphertext"])
         if cipher.decrypt(stored.ciphertext[:12], stored.ciphertext[12:], context) != plaintext:
@@ -252,10 +254,31 @@ def verify_and_store(run, device, uid, cipher, digest_key, manual=False):
         raise EnrollmentProblem("The fingerprint in this slot changed after verification. Start a new enrollment.")
     if cancelled(run):
         raise CaptureCancelled
+    origin = None
+    if hasattr(device, "connection"):
+        from . import fingerprint_evidence as evidence
+        from .transfer_devices import terminal_identity, digest as identity_digest
+        connection = device.connection
+        serial = connection.get_serialnumber().strip()
+        version = connection.get_fp_version()
+        identity = roles.terminal_binding(run.enrollment.device_id)
+        if not identity or identity_digest(serial.upper()) != identity:
+            raise EnrollmentProblem("Device identity changed during fingerprint registration.")
+        issue = evidence.problem(raw, version, native=isinstance(connection, evidence.ZK))
+        if issue:
+            raise EnrollmentProblem(issue)
+        matches = [u for u in device.roster() if pin_key(u.pin) == pin_key(run.pin) or u.uid == uid]
+        link = DeviceEnrollment.objects.get(pk=run.enrollment_id)
+        if (len(matches) != 1 or (matches[0].uid, matches[0].pin, matches[0].name) != (uid, run.pin, link.verified_name)
+                or raw != device.template(uid, run.slot) or terminal_identity(connection) != identity):
+            raise EnrollmentProblem("Employee, device or template changed during verification.")
+        now = timezone.now()
+        origin = dict(source_serial=serial, source_pin=run.pin, source_uid=uid, algorithm=version,
+                      valid=True, registered_at=now, verified_at=now, synced_at=now, backup_status="Synchronized")
     update(run, verified=True, verified_digest=digest, state=State.PENDING)
     run.enrollment.refresh_from_db(fields=["verified_uid"])
     try:
-        store_template(run, raw, cipher)
+        store_template(run, raw, cipher, origin)
     except DatabaseError:
         update(run, state=State.PENDING,
                message="Local saving failed. Read and save the same slot again without asking for a rescan.")

@@ -19,3 +19,68 @@ if (globalMode && preview) {
     globalMode.addEventListener("change", showSelectedMode);
     showSelectedMode();
 }
+
+const inventory = document.querySelector(".slot-inventory");
+if (inventory?.querySelector("[data-check-all]")) {
+    const progress = inventory.querySelector("[data-check-progress]");
+    const table = inventory.querySelector(".slot-table");
+    const csrf = document.querySelector("[name=csrfmiddlewaretoken]").value;
+
+    async function run(queue) {
+        const total = queue.length;
+        let done = 0;
+        const failures = new Map();
+        const disable = value => inventory.querySelectorAll("button").forEach(b => b.disabled = value);
+        disable(true);
+        progress.textContent = "Checking…";
+        async function worker() {
+            while (queue.length) {
+                const {url, body} = queue.shift();
+                const button = [...table.querySelectorAll("[data-check]")].find(b => b.dataset.check === url);
+                const result = button.parentElement.querySelector("[data-check-result]");
+                result.textContent = "Checking…";
+                try {
+                    const response = await fetch(url, {
+                        method: "POST", body, headers: {"X-CSRFToken": csrf}, redirect: "error"
+                    });
+                    const data = await response.json();
+                    if (!response.ok) failures.set(url, data.error || "Retry required.");
+                } catch {
+                    failures.set(url, "Request failed. Retry.");
+                }
+                result.textContent = failures.get(url) || "Done";
+                progress.textContent = `${++done} / ${total}`;
+            }
+        }
+        try {
+            await Promise.all(Array.from({length: Math.min(4, total)}, worker));
+            const response = await fetch(location.href, {cache: "no-store", redirect: "error"});
+            const fresh = new DOMParser().parseFromString(await response.text(), "text/html");
+            const updated = fresh.querySelector(".slot-inventory table");
+            if (!updated) throw new Error();
+            table.replaceChildren(updated);
+            for (const button of updated.querySelectorAll("[data-check]")) {
+                const error = failures.get(button.dataset.check);
+                if (error) button.parentElement.querySelector("[data-check-result]").textContent = error;
+            }
+            if (failures.size) progress.textContent += ` · ${failures.size} failed`;
+        } catch {
+            progress.textContent = "Refresh to see the latest results.";
+        } finally {
+            disable(false);
+        }
+    }
+    inventory.addEventListener("click", event => {
+        const button = event.target.closest("[data-check-all], [data-check]");
+        if (!button) return;
+        const buttons = button.dataset.check ? [button] : [...table.querySelectorAll("[data-check]")];
+        run(buttons.map(b => ({url: b.dataset.check, body: new URLSearchParams({action: "check"})})));
+    });
+    inventory.addEventListener("submit", event => {
+        event.preventDefault();
+        const form = event.target;
+        const body = new FormData(form);
+        body.set("observation", event.submitter.value);
+        run([{url: form.getAttribute("action"), body}]);
+    });
+}

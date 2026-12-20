@@ -1,0 +1,22 @@
+<svg class="employee-hand" viewBox="0 0 200 232" role="group" aria-label="{{ side|capfirst }} Hand">
+    <g{% if side == "right" %} transform="translate(200 0) scale(-1 1)"{% endif %}>
+        <path class="employee-palm" d="M30 118 C37 109 49 107 61 109 C80 100 109 99 132 105 C149 109 158 124 159 141 C164 163 148 184 132 197 L129 220 Q100 228 68 220 L65 197 C46 185 34 172 29 155 C24 139 24 128 30 118Z"/>
+        {% for key, label in fingers %}
+            <g class="employee-finger" role="button" tabindex="0" aria-label="{{ label }}"
+               aria-expanded="false" aria-controls="employee-finger-info" data-finger="{{ key }}" data-label="{{ label }}">
+                {% if 'thumb' in key %}
+                    <path d="M137 149 C144 140 156 123 164 111 C171 102 183 103 186 113 C190 122 181 136 174 147 L159 169 C151 179 137 173 134 163 Q132 156 137 149Z"/>
+                {% elif 'index' in key %}
+                    <path d="M114 105 L119 41 C120 28 128 21 137 25 C144 28 145 36 144 46 L140 105 C138 121 116 122 114 105Z"/>
+                {% elif 'middle' in key %}
+                    <path d="M84 101 L84 23 C84 10 91 5 100 7 C109 9 112 16 112 25 L110 101 C109 118 84 118 84 101Z"/>
+                {% elif 'ring' in key %}
+                    <path d="M54 108 L49 39 C48 27 54 20 62 21 C71 21 77 27 77 39 L81 105 C81 122 56 125 54 108Z"/>
+                {% else %}
+                    <path d="M28 123 L15 72 C12 60 16 54 23 53 C32 51 39 57 41 67 L53 117 C56 132 32 139 28 123Z"/>
+                {% endif %}
+            </g>
+        {% endfor %}
+        <path class="employee-palm-lines" d="M49 148 Q78 164 114 144 M117 154 Q100 169 103 190 M71 198 Q99 204 125 198"/>
+    </g>
+</svg>

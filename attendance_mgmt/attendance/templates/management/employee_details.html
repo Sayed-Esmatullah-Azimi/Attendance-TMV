@@ -1,7 +1,9 @@
 {% extends "management/base.html" %}
 {% block title %}Employee details · AttendFlow{% endblock %}
 {% load static %}
-{% block style %}<link rel="stylesheet" href="{% static 'css/terminal-roles.css' %}"><link rel="stylesheet" href="{% static 'css/exchange.css' %}">{% endblock %}
+{% block style %}<link rel="stylesheet" href="{% static 'css/terminal-roles.css' %}"><link rel="stylesheet" href="{% static 'css/exchange.css' %}">
+<link rel="stylesheet" href="{% static 'css/employee-fingers.css' %}">
+<script src="{% static 'js/employee-fingers.js' %}" defer></script>{% endblock %}
 {% block content %}
 <div class="page-header">
     <h2 class="page-title">{{ employee }}</h2>

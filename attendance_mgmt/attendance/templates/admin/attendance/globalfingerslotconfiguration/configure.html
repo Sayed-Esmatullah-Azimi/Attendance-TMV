@@ -9,7 +9,7 @@
     <form method="post" class="slot-source">
         {% csrf_token %}
         {{ source_form.source_device.label_tag }}{{ source_form.source_device }}
-        <button class="button" name="action" value="load">Load from Device</button>
+        <button class="button" name="action" value="load">Load saved custom mapping</button>
         {{ source_form.source_device.errors }}
     </form>
     {% if preview_source %}<p role="status">Previewing the saved mapping from <strong>{{ preview_source }}</strong>. Confirm compatibility and save to use these values globally.</p>{% endif %}
@@ -25,9 +25,65 @@
         <div class="submit-row"><button class="button default" name="action" value="save">Save Changes</button><a href="{{ return_url }}">Cancel</a></div>
     </form>
 
-    {% if bulk_form %}
+    <section class="slot-inventory">
+        <h2>Registered devices ({{ inventory|length }})</h2>
+        <p>{{ global_count }} using Global. Checks read hardware metadata only. The SDK cannot identify which finger belongs to each slot.</p>
+        {% if bulk_form %}<button type="button" class="button" data-check-all>Check All Devices</button>
+        <span role="status" data-check-progress></span>{% endif %}
+        <div class="slot-table">
+        <table>
+            <thead><tr><th>Device name</th><th>IP address</th><th>Branch</th><th>Configuration mode</th>
+                <th>Configured slots</th><th>Compatibility status</th><th>Actions</th></tr></thead>
+            <tbody>
+            {% for row in inventory %}
+                <tr>
+                    <td>{{ row.device.name }} <small>#{{ row.device.pk }}</small></td>
+                    <td>{{ row.device.ip }}</td><td>{{ row.device.branch|default:"—" }}</td>
+                    <td><span class="slot-badge slot-{{ row.mode|lower }}">{{ row.mode }}</span></td>
+                    <td>{{ row.slots }}/10
+                        {% if not row.slots %}<span class="slot-badge">Not Configured</span>{% endif %}
+                        {% if row.error %}{{ row.error }}{% endif %}</td>
+                    <td><span class="slot-badge">{{ row.status }}</span>
+                        {% if row.report %}
+                        <details class="hardware-details">
+                            <summary>Details</summary>
+                            <p>{{ row.reason }} Last check {{ row.report.checked_at|date:"SHORT_DATETIME_FORMAT" }}</p>
+                            {% with data=row.report.metadata %}
+                            <p>Last known model {{ data.model|default:"—" }} · {{ data.platform|default:"—" }}<br>
+                            Serial {{ row.report.serial|default:"—" }}<br>
+                            Firmware {{ data.firmware|default:"—" }}<br>
+                            FP algorithm {{ data.algorithm|default:"—" }}<br>
+                            Template capacity {{ data.capacity|default:"—" }} · Free {% if data.free == 0 %}0{% else %}{{ data.free|default:"—" }}{% endif %}<br>
+                            Physical slot numbers unavailable via SDK</p>
+                            {% endwith %}
+                            {% if row.edit and row.token %}
+                            <form data-observation method="post" action="{% url 'admin:attendance_device_compatibility' row.device.pk %}">
+                                {% csrf_token %}<input type="hidden" name="token" value="{{ row.token }}">
+                                Compare all ten saved slots with an independently documented physical test on this serial. Leave unconfirmed if uncertain.
+                                <p>{% for finger, slot in row.fingers %}{{ finger }} {{ slot }}<br>{% endfor %}</p>
+                                <label><input type="checkbox" name="observed" required> I checked the physical reference for this device.</label>
+                                <button class="button" name="observation" value="match">All match</button>
+                                <button class="button" name="observation" value="different">Mismatch</button>
+                            </form>
+                            {% endif %}
+                        </details>
+                        {% endif %}
+                    </td>
+                    <td>{% if row.edit %}
+                        <button type="button" class="button" data-check="{% url 'admin:attendance_device_compatibility' row.device.pk %}">Check Compatibility</button>
+                        <span role="status" data-check-result></span><br>
+                        <a href="{% url 'admin:attendance_device_change' row.device.pk %}">Edit mode</a>
+                        {% if not row.device.use_global_finger_slots %} · <a href="{% url 'admin:attendance_device_finger_slots' row.device.pk %}">Edit slots</a>{% endif %}
+                        {% else %}Read only{% endif %}</td>
+                </tr>
+            {% empty %}<tr><td colspan="7">No registered devices.</td></tr>{% endfor %}
+            </tbody>
+        </table>
+        </div>
+    </section>
+    {% if bulk_form and global_count < inventory|length %}
         <details class="slot-details"{% if preview_token or bulk_form.errors %} open{% endif %}>
-            <summary>Apply to compatible devices</summary>
+            <summary>Switch custom devices to Global</summary>
             {% if preview_token %}
                 <form method="post">
                     {% csrf_token %}

@@ -707,6 +707,44 @@ class ExchangeTests(TerminalCase):
         self.assertTrue(result["rows"][0]["finger_note"])
         self.assertEqual(self.second.slots, {(1,9):b"synthetic-thumb"})
 
+    def test_department_revalidates_pending_once_before_copy_without_rewriting_sources(self):
+        self.simple()
+        FingerprintTemplate.objects.update(valid=None)
+        with patch.object(self.first, "get_templates", wraps=self.first.get_templates) as reads:
+            result = self.local_copy(Employee.objects.get())
+        self.assertEqual(reads.call_count, 2)
+        self.assertEqual(result["saved"], 2, result)
+        self.assertEqual(FingerprintTemplate.objects.filter(enrollment__device=self.source, valid=None).count(), 2)
+        self.assertEqual(FingerprintTemplate.objects.filter(enrollment__device=self.target, valid=True).count(), 2)
+
+    def test_offline_pending_keeps_basic_registration(self):
+        self.simple()
+        FingerprintTemplate.objects.update(valid=None)
+        self.first.offline = True
+        result = self.local_copy(Employee.objects.get())
+        self.assertEqual(result["counts"], {"Transferred": 1})
+        self.assertEqual(result["rows"][0]["pending_slots"], 2)
+        self.assertEqual(result["saved"], 0)
+        self.assertFalse(self.second.uploads)
+
+    def test_individual_record_with_real_flag_is_restorable_without_complete_archive(self):
+        from zk.finger import Finger
+        self.first.people[91] = User(91, "Other", 0, "", "", "456")
+        def record(uid, slot):
+            self.assertEqual(uid, 81)
+            if slot in (0, 1):
+                return Finger(uid, slot, 1, self.first.slots[uid, slot]).repack()
+        with patch.object(self.first, "get_user_template_record", side_effect=record, create=True), \
+             patch.object(self.first, "get_templates", side_effect=AssertionError) as bulk:
+            result = self.download([81])
+        bulk.assert_not_called()
+        self.assertEqual(result["saved"], 2, result)
+        self.assertEqual(FingerprintTemplate.objects.filter(valid=True).count(), 2)
+        self.assertTrue(TerminalArchive.objects.get().warning)
+        Employee.objects.update(department=self.dept)
+        self.first.offline = True
+        self.assertEqual(self.local_copy(Employee.objects.get())["saved"], 2)
+
     def test_department_checks_destination_again_before_writing(self):
         person = self.local_employee("Staff", "784")
         plan = self.call("check", keys=[person.pk], devices=[self.target.pk],

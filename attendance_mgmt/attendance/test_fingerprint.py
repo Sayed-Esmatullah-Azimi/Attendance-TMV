@@ -155,6 +155,18 @@ class FingerprintWorkflowTests(TestCase):
         self.assertContains(employee_page, "Right index")
         self.assertNotContains(employee_page, RAW_TEST_TEMPLATE.decode())
 
+    def test_registration_records_verified_device_origin_after_two_reads(self):
+        terminal = self.terminals[self.b.pk]
+        terminal.connection = Mock(get_serialnumber=Mock(return_value="test-source"),
+                                   get_fp_version=Mock(return_value=10))
+        run = self.save_and_enroll()
+        result = self.action(run, "start")
+        self.assertTrue(result["saved"], result)
+        fp = FingerprintTemplate.objects.get()
+        self.assertEqual((fp.valid, fp.source_pin, fp.source_uid, fp.source_serial, fp.algorithm),
+                         (True, "0012", 1, "test-source", 10))
+        self.assertIsNotNone(fp.verified_at)
+
     def test_department_picker_does_not_require_employee_or_enrollment(self):
         other_branch = Branch.objects.create(type="school", branch_name="Second branch")
         self.b.branch = other_branch

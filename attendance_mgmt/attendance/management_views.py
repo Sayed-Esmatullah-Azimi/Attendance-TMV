@@ -21,6 +21,7 @@ from django.views.decorators.debug import sensitive_post_parameters, sensitive_v
 
 from .cms_import import NULL_MARKER, TABLES, ImportPlan, Issue, apply_import, preview_import
 from .fingerprint_service import ACTIVE_STATES
+from .fingerprint_slots import FINGERS, global_slot_mapping, validate_slots
 from .fingerprint_targets import eligible_devices, picker_id, picker_options
 from .forms import (
     EMPLOYEE_MAIN, EMPLOYEE_SECTIONS, BranchForm, CMSImportForm, DepartmentForm,
@@ -232,7 +233,8 @@ def edit_record(request, form_class, title, return_url, *, instance=None, initia
         "fingerprint_selected": request.POST.get("fingerprint_device", ""),
         "has_verified_fingerprint": bool(employee_form and instance and
             request.user.has_perm("attendance.view_deviceenrollment") and
-            FingerprintTemplate.objects.filter(enrollment__employee=instance).exists()),
+            FingerprintTemplate.objects.filter(enrollment__employee=instance, enrollment__active=True,
+                                               valid=True, verified_at__isnull=False).exists()),
         "organization_fields": [form["department"], form["branch"]] if isinstance(form, EmployeeForm) else None,
         "collapse_details": collapse_details,
         "department_path": department_path(form.department_context, picker_id(form["branch"].value())) if isinstance(form, EmployeeForm)
@@ -528,25 +530,44 @@ def employee_details(request, pk):
         if hasattr(request, "terminal_unit"):
             history = history.filter(enrollment__in=assignments)
         events = history.select_related("operator", "approved_by")[:50]
-    from .exchange_service import available
-    fingers = set()
+    from . import fingerprint_evidence as evidence
+    finger_records = defaultdict(list)
+    verified = False
+    visible_local = list(local.order_by("device__name", "device_id")) if can_view_enrollment else []
+    devices = {row.device_id: row.device for row in [*enrollments, *visible_local]}
+    global_mapping = global_slot_mapping() if enrollments else None
     for row in enrollments:
-        row.transfer_problem = available(row)
-        fingers.update(fp.finger for fp in row.fingerprints.all())
-    hands = [(side, [(name, x, y, f"{side}_{name}" in fingers)
-                     for name, x, y in (("little",12,40), ("ring",31,22), ("middle",50,12),
-                                       ("index",69,25), ("thumb",98,65))]) for side in ("left","right")]
+        row.finger_stats = evidence.counts(row.fingerprints.all())
+        verified |= bool(row.finger_stats[evidence.VERIFIED])
+        mapping = (global_mapping if row.device.use_global_finger_slots
+                   else validate_slots(row.device.finger_slot_map, "Custom"))
+        for fp in row.fingerprints.all():
+            fp.transfer_status = evidence.status(fp)
+            if fp.finger not in FINGERS:
+                continue
+            state = {evidence.INVALID: "invalid", evidence.PENDING: "pending"}.get(fp.transfer_status, "verified")
+            transfer = evidence.status(fp, mapping)
+            if transfer == evidence.READY and mapping.slots.get(fp.finger) != fp.slot:
+                transfer = "Review slot mapping"
+            finger_records[fp.finger].append({
+                "deviceId": row.device_id, "device": row.device.name, "slot": fp.slot,
+                "state": state, "verified": timezone.localtime(fp.verified_at).strftime("%Y-%m-%d %H:%M %Z")
+                if fp.verified_at else None, "transfer": transfer,
+            })
+    hands = [(side, [(key, label) for key, label in FINGERS.items() if key.startswith(side + "_")])
+             for side in ("left", "right")]
     return render(request, "management/employee_details.html", {
-        "hands": hands, "finger_count": len(fingers),
+        "hands": hands, "finger_records": dict(finger_records),
+        "finger_count": sum(any(record["state"] != "invalid" for record in records)
+                            for records in finger_records.values()),
+        "finger_devices": sorted(devices.values(), key=lambda device: (device.name.casefold(), device.pk)),
         "role_label": roles.Role(role).label, "role_description": roles.DESCRIPTIONS[role],
         "role_revision": revision,
         "role_history": events, "can_sync": any(row.can_sync for row in enrollments),
         "employee": employee, "sections": sections, "enrollments": enrollments,
-        "local_devices": local.order_by("device__name", "device_id") if can_view_enrollment else [],
+        "local_devices": visible_local,
         "profile": getattr(employee, "terminal_profile", None),
-        "has_verified_fingerprint": can_view_enrollment and FingerprintTemplate.objects.filter(
-            enrollment__employee=employee,
-        ).exists(),
+        "has_verified_fingerprint": verified,
         "pending_captures": FingerprintCapture.objects.filter(
             enrollment__employee=employee, enrollment__active=True, operator=request.user,
         ).exclude(state__in=(FingerprintCapture.State.SAVED, FingerprintCapture.State.CANCELLED))

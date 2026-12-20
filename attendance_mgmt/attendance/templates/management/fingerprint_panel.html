@@ -3,7 +3,7 @@
 <p>{{ state.status|default:"Pending" }} · {{ state.message }} {{ state.serial }}</p>
 {% if state.status == "Synchronizing" or state.status == "Pending" and state.request %}<progress data-busy value="{{ state.progress }}" max="100"></progress>{% endif %}
 {% with r=state.report %}{% if r %}
-<p>Device users {{ r.users }} · Templates {{ r.total|default_if_none:"Unknown" }} · Verified backups {{ r.saved }} · Missing locally {{ r.missing }} · Matched {{ r.matched }} · Unmatched {{ r.unmatched }} · Conflicts {{ r.conflicts }} · Unsupported {{ r.unsupported }} · Failed attempts {{ state.failures }}</p>
+<p>Device users {{ r.users }} · Templates {{ r.total|default_if_none:"Unknown" }} · Stored matches {{ r.saved }} · Pending verification {{ r.pending_verification|default_if_none:"Unknown" }} · Missing locally {{ r.missing }} · Matched {{ r.matched }} · Unmatched {{ r.unmatched }} · Conflicts {{ r.conflicts }} · Unsupported {{ r.unsupported }} · Failed attempts {{ state.failures }}</p>
 <p>Last success {{ state.last_success|default:"—" }} · {{ state.backup }}</p>
 {% if r.selective %}<p>Selective scan. Unverified users excluded.</p>{% endif %}
 <details><summary>Review details</summary>

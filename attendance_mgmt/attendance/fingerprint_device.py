@@ -144,7 +144,8 @@ class PyzkFingerprintAdapter:
         templates = {}
         for finger in fingers:
             if finger.uid == uid:
-                if finger.fid in templates or not finger.valid or not finger.template:
+                if (finger.fid in templates or finger.valid != 1 or not finger.template
+                        or finger.fid not in range(10) or finger.size != len(finger.template)):
                     raise DeviceStateError
                 templates[finger.fid] = bytes(finger.template)
         return templates

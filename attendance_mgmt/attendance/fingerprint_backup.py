@@ -1,5 +1,6 @@
 """The scheduled backup remains fingerprint-only and separate from employee download approval."""
 from datetime import timedelta
+from collections import defaultdict
 
 from django.db import close_old_connections, transaction
 from django.db.models import Q
@@ -32,49 +33,61 @@ def inventory(t, serial):
             code = "unsupported" if entry.status == "Unsupported" else "conflicts" if entry.message else "unmatched"
             report[code] += 1
             report["issues"].append(dict(uid=user.uid,reason=entry.message or "No verified PIN relationship"))
-    for uid, entry in list(owners.items()):
-        if sum(e.employee_id == entry.employee_id for e in owners.values()) > 1:
-            raise Conflict("Multiple registrations for the same employee.")
+    if len({entry.employee_id for entry in owners.values()}) != len(owners):
+        raise Conflict("Multiple registrations for the same employee.")
     report["matched"] = len(owners)
     report["selective"] = len(owners) != len(t.users)
     version = algorithm(t)
     raw = collect(t, owners)
     report["total"] = getattr(t.connection, "fingers", None)
     names = {v:k for k,v in t.mapping.slots.items()}
-    local = {(fp.enrollment.employee_id, fp.slot):fp for fp in FingerprintTemplate.objects.filter(
-        enrollment__device=t.device,enrollment__active=True).select_related("enrollment")}
+    local = {}
+    by_employee = defaultdict(set)
+    for fp in FingerprintTemplate.objects.filter(enrollment__device=t.device, enrollment__active=True
+                                                  ).select_related("enrollment"):
+        local[fp.enrollment.employee_id, fp.slot] = fp
+        by_employee[fp.enrollment.employee_id].add(fp.slot)
     report["local"] = len(local)
     cipher = template_key()[0]
     samples = {}
+    report["pending_verification"] = 0
+    report["recheck"] = 0
+    attested = set()
     for uid, group in raw.items():
         employee = owners[uid].employee_id
         if group.problem and not group.problem.startswith("Selective read."):
             report["unsupported"] += 1
             report["issues"].append(dict(uid=uid,employee=employee,reason=group.problem))
         for slot, data in group.slots.items():
+            if slot in group.attested:
+                attested.add((uid, slot))
+            else:
+                report["pending_verification"] += 1
             saved = local.get((employee,slot))
             if saved:
                 if saved.finger != names[slot]:
                     raise Conflict("Local finger mapping changed.")
                 if decrypt(saved,cipher) == data:
                     report["saved"] += 1
+                    if saved.valid is not True and slot in group.attested:
+                        report["recheck"] += 1
                 else:
                     report["changed"] += 1
-                    if group.problem or not version:
+                    if slot not in group.attested or not version:
                         report["conflicts"] += 1
                         report["issues"].append(dict(uid=uid,employee=employee,slot=slot,
-                            reason="Changed template requires a full verified directory."))
+                            reason="Changed template requires verified device validity."))
                         continue
             else:
                 report["missing"] += 1
                 report["pending"].append(dict(employee=employee,slot=slot,finger=names[slot]))
             samples[uid,slot] = data
-        report["absent"] += sum(pk==employee and slot not in group.slots for pk,slot in local)
+        report["absent"] += len(by_employee[employee] - group.slots.keys())
     if terminal_identity(t.connection) != t.identity:
         raise Conflict("Serial changed during inventory.")
     stamp = digest(t.identity,t.mapping.slots,version,report,sorted((uid,r.stamp) for uid,r in owners.items()),
-                   sorted(samples.items()),sorted((k,digest(v.ciphertext)) for k,v in local.items()))
-    return stamp,report,owners,samples,version
+                   sorted(samples.items()),sorted(attested),sorted((k,digest(v.ciphertext)) for k,v in local.items()))
+    return stamp,report,owners,samples,version,attested
 
 
 @transaction.atomic
@@ -84,12 +97,16 @@ def persist(state,t,serial,result):
     if not state.enabled or not state.backup or not allowed(state.administrator) or (
             state.approved_identity != binding(state.device,serial) or state.device.ip != t.device.ip):
         raise Conflict("Device approval changed.")
-    stamp,report,owners,samples,version = result
+    stamp,report,owners,samples,version,attested = result
     if state.request == "import" and state.preview != stamp:
         raise Conflict("Inventory changed. Preview again.")
     t.assignments = list(DeviceEnrollment.objects.filter(device=t.device).select_related("employee__terminal_profile"))
     directory = Directory(t)
     links = {}
+    stored = defaultdict(dict)
+    for fp in FingerprintTemplate.objects.filter(enrollment__device=t.device, enrollment__active=True
+                                                  ).select_related("enrollment"):
+        stored[fp.enrollment_id][fp.slot] = fp
     cipher = template_key()[0]
     names = {v:k for k,v in t.mapping.slots.items()}
     for (uid,slot), data in samples.items():
@@ -106,11 +123,13 @@ def persist(state,t,serial,result):
                 link.verified_name = user.name
                 link.save()
             links[uid] = link
-        save_sample(links[uid],slot,names[slot],data,cipher,bool(version and not report["selective"]),
-                    serial,version,not report["selective"])
+        attestation = (uid,slot) in attested
+        save_sample(links[uid],slot,names[slot],data,cipher,attestation,serial,version,attestation,
+                    stored=stored[links[uid].pk])
     report.update(saved=len(samples),missing=0,pending=[],local=report["local"]+report["missing"])
     state.status = ("Conflict" if report["conflicts"] or report["absent"] else
-                    "Unsupported" if report["unsupported"] else "Synchronized" if samples else "Pending")
+                    "Unsupported" if report["unsupported"] else "Pending" if report["pending_verification"]
+                    else "Synchronized" if samples else "Pending")
     if state.status == "Synchronized":
         state.last_success = timezone.now()
     state.request = state.preview = state.message = ""
@@ -140,7 +159,7 @@ def run(state):
                              request="",message="Review before import.",next_run=None)
                 return
             query.update(progress=65)
-            if report["missing"] or report["changed"]:
+            if report["missing"] or report["changed"] or report["recheck"]:
                 t.refresh(roster_only=True)
                 if inventory(t,serial)[0] != stamp:
                     raise Conflict("Inventory changed during read.")

@@ -75,6 +75,8 @@
                 ["Fingerprints saved or verified", data.fingerprints],
                 ["Skipped employees", data.omitted], ["Failed records", data.failed]
             ];
+            if (data.verified_slots) lines.push(["Verified fingerprint reads", data.verified_slots]);
+            if (data.pending_slots) lines.push(["Fingerprints pending verification", data.pending_slots]);
             if (data.partial) lines.push(["Saved with incomplete credentials", data.partial]);
             if (data.limited) lines.push(["Saved with limited fingerprint verification", data.limited]);
             if (!data.essential && data.kept) lines.push(["Existing assignments retained", data.kept]);
@@ -85,14 +87,14 @@
                 content.append(node("h4", "Reasons · one employee may have several"));
                 for (const [reason, count] of reasons) content.append(node("div", count + " × " + reason));
             }
-            const hasDetails = data.essential ? !!(data.failed || data.skipped || data.finger_errors || data.kept) : reasons.length > 0;
+            const hasDetails = data.essential ? !!(data.failed || data.skipped || data.finger_errors || data.pending_slots || data.kept) : reasons.length > 0;
             const savedWithWarnings = data.essential && data.finger_errors && !data.failed && data.total > 0;
             const failed = !savedWithWarnings && !["Finished", "Cancelled"].includes(data.state)
                 || (data.essential && data.failed > 0 && !data.downloaded && data.state !== "Cancelled");
             const title = copy ? "Copy" : "Download";
             const answer = await window.appAlerts.show({
                 title:title + (failed ? " failed" : data.state === "Cancelled" ? " cancelled" : data.essential && hasDetails ? " finished with warnings" : data.essential ? " Completed" : " complete"),
-                icon:failed ? "error" : hasDetails || data.state === "Cancelled" ? "warning" : "success",
+                icon:failed ? "error" : hasDetails || data.pending_slots || data.state === "Cancelled" ? "warning" : "success",
                 html:content, showCancelButton:hasDetails, cancelButtonText:"View Details", focusCancel:false
             });
             if (answer.dismiss !== "cancel") return;

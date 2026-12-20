@@ -3,14 +3,14 @@ import json
 import os
 import unicodedata
 from collections import Counter, defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from django.db import connection, transaction
 from django.utils import timezone
 from django.views.decorators.debug import sensitive_variables
 from zk.user import User
 
-from . import roles
+from . import fingerprint_evidence as evidence, roles
 from .branch_assignments import INACTIVE
 from .fingerprint_config import template_context
 from .fingerprint_service import check_saved_slot, pin_key
@@ -231,7 +231,7 @@ def algorithm(t):
         return None
 
 
-SELECTIVE = "Selective read. Full directory and validity could not be verified."
+SELECTIVE = evidence.SELECTIVE
 
 
 @dataclass(repr=False)
@@ -239,6 +239,19 @@ class Samples:
     slots: dict
     problem: str = ""
     missing: int = 0
+    attested: set = field(default_factory=set)
+    rejected: dict = field(default_factory=dict)
+
+    def reconcile(self, second):
+        # Even a partial directory can provide independent evidence for one slot.
+        self.attested.intersection_update(second.attested)
+        if self != second:
+            self.problem = "Fingerprint reads differed. Only identical slots saved."
+            for slot, raw in list(self.slots.items()):
+                if second.slots.get(slot) != raw:
+                    self.slots.pop(slot)
+                    self.attested.discard(slot)
+                    self.missing += 1
 
 
 def describe_samples(group):
@@ -266,20 +279,28 @@ def collect(t, uids, proceed=lambda: True, *, verify=None):
     invalid = set()
     names = set(t.mapping.slots.values())
 
-    def add(record, uid, slot):
+    def add(record, uid, slot, attested=True):
         group = output[uid]
         if record.uid != uid or record.fid != slot:
             raise Conflict("Fingerprint owner or slot changed.")
         if (uid, slot) in invalid:
             return
-        if (record.valid != 1 or not record.template or t.mapping.error or slot not in names
-                or (slot in group.slots and group.slots[slot] != record.template)):
+        reason = ("Duplicate fingerprint slot." if slot in group.slots else
+                  "Device marked slot invalid." if record.valid != 1 else
+                  "Unmapped fingerprint slot." if t.mapping.error or slot not in names else
+                  "Truncated fingerprint record." if record.size != len(record.template) else
+                  evidence.problem(record.template, algorithm(t), native=isinstance(conn, evidence.ZK)))
+        if reason:
             group.slots.pop(slot, None)
+            group.attested.discard(slot)
+            group.rejected[slot] = reason
             invalid.add((uid, slot))
-            group.problem = f"Slot {slot} invalid, conflicting or unmapped."
+            group.problem = f"Slot {slot}: {reason}"
             group.missing += 1
         else:
             group.slots[slot] = bytes(record.template)
+            if attested:
+                group.attested.add(slot)
 
     if full and verify is None:
         try:
@@ -293,21 +314,39 @@ def collect(t, uids, proceed=lambda: True, *, verify=None):
     elif getattr(conn, "fingers", None) == 0:
         # get_users() refreshes the terminal-wide directory size.
         return output
+    elif evidence.ranged_reader(conn):
+        requested = {uid: names if verify is None else names.intersection(verify[uid].slots)
+                     for uid in output}
+        try:
+            for record in evidence.selected_records(conn, requested, proceed):
+                add(record, record.uid, record.fid)
+        except evidence.RangeError as error:
+            return {uid: Samples({}, str(error)) for uid in output}
+        except Exception:
+            return {uid: Samples({}, "Bounded fingerprint read failed.") for uid in output}
+        for group in output.values():
+            if not group.problem and len(names) != 10:
+                group.problem = SELECTIVE
     else:
         for uid, group in output.items():
             if not proceed():
                 break
             group.problem = SELECTIVE
-            if uid > 32767 or not callable(getattr(conn, "get_user_template", None)):
+            if uid > 32767 or not any(callable(getattr(conn, method, None)) for method in (
+                    "get_user_template", "get_user_template_record")):
                 group.problem = "Selective fingerprint retrieval unavailable."
                 continue
             # Mixed directories never become complete backups. Re-read every
             # candidate byte-for-byte, without re-probing absent slots.
             for slot in (range(10) if verify is None else verify[uid].slots):
                 try:
-                    record = conn.get_user_template(uid, slot)
+                    record, attested = evidence.read_slot(conn, uid, slot)
                     if record:
-                        add(record, uid, slot)
+                        add(record, uid, slot, attested)
+                except (ValueError, IndexError):
+                    group.rejected[slot] = "Malformed, truncated or unsupported selective response."
+                    group.problem = group.rejected[slot]
+                    group.missing += 1
                 except Exception:
                     group.problem = "Fingerprint read interrupted. Retry download."
                     break
@@ -357,7 +396,7 @@ def _store_sample(link, slot, finger, raw, cipher, allow_change, serial, version
                or fp.source_pin and fp.source_pin != link.user_id or fp.algorithm and fp.algorithm != version):
         raise Conflict("Stored biometric identity differs.")
     if not fp or decrypt(fp, cipher) != raw:
-        if fp and not allow_change:
+        if fp and (not allow_change or not full or version not in evidence.SUPPORTED):
             raise Conflict("Different saved template retained.")
         nonce = os.urandom(12)
         aad = template_context(link.pk, link.device_id, slot)
@@ -366,14 +405,18 @@ def _store_sample(link, slot, finger, raw, cipher, allow_change, serial, version
         fp.ciphertext = nonce + cipher.encrypt(nonce, raw, aad)
     elif (stored is not None and fp.source_serial == serial and fp.source_pin == link.user_id
           and fp.source_uid == link.uid and fp.algorithm == version and fp.verified_at
-          and fp.backup_status == "Synchronized" and (not full or fp.valid is True)):
+          and (fp.valid is True or (not full and fp.backup_status == evidence.PENDING))):
         # Already authenticated directly from this transaction's database snapshot.
         return False
     fp.source_serial, fp.source_pin, fp.source_uid = serial, link.user_id, link.uid
     fp.algorithm, fp.synced_at, fp.verified_at = version, timezone.now(), timezone.now()
     fp.backup_status = "Synchronized"
-    if full:
+    if full and version in evidence.SUPPORTED and serial and link.registration_status == "Verified":
         fp.valid = True
+    elif fp.valid is None:
+        fp.backup_status = evidence.PENDING
+    elif fp.valid is False:
+        fp.backup_status = evidence.INVALID
     with transaction.atomic():
         fp.save()
         fp.refresh_from_db()
@@ -439,7 +482,7 @@ def save_essential(t, entry, samples, link, stored, batch, serial, version, new,
             try:
                 # This workflow cannot authorize replacing a different biometric.
                 writes += int(save_sample(link, slot, finger, raw, cipher, False, serial, version,
-                                          not samples.problem, stored=stored))
+                                          slot in samples.attested, stored=stored))
             except Conflict as exc:
                 problems.append(f"Slot {slot}: {exc}")
             except Exception as exc:
@@ -451,8 +494,9 @@ def save_essential(t, entry, samples, link, stored, batch, serial, version, new,
         fresh.append(FingerprintTemplate(enrollment=link, slot=slot, finger=finger,
             ciphertext=nonce + cipher.encrypt(nonce, raw, aad), captured_at=now,
             source_serial=serial, source_uid=link.uid, source_pin=link.user_id,
-            algorithm=version, synced_at=now, verified_at=now, backup_status="Synchronized",
-            valid=True if not samples.problem else None))
+            algorithm=version, synced_at=now, verified_at=now,
+            backup_status="Synchronized" if slot in samples.attested else evidence.PENDING,
+            valid=True if slot in samples.attested else None))
     writes += len(fresh)
     entry.employee_id = link.employee_id
     entry.detail.update(created=new, unchanged=not modified and not writes)
@@ -530,7 +574,7 @@ def download(t, entry, options, samples, version, serial, directory, batch):
     for slot, raw in samples.slots.items():
         try:
             save_sample(link, slot, names[slot], raw, cipher, not warning and bool(version)
-                        and bool(old and old.algorithm == version), serial, version, not samples.problem, stored=stored)
+                        and bool(old and old.algorithm == version), serial, version, slot in samples.attested, stored=stored)
             saved[str(slot)] = [names[slot], digest(raw)]
         except Exception:
             missing += 1

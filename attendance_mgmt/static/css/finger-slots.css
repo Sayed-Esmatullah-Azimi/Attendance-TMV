@@ -1,4 +1,16 @@
-.slot-settings { max-width: 57rem; color: var(--body-fg); container-type: inline-size; }
+.slot-settings { max-width: 86rem; color: var(--body-fg); container-type: inline-size; }
+.slot-settings > form { max-width: 57rem; }
+.slot-inventory { margin-block: 2rem; }
+.slot-table { overflow: auto; max-height: 62vh; }
+.slot-table table { width: 100%; }
+.slot-inventory .button { margin-block: .3rem; white-space: nowrap; }
+.hardware-details { margin-top: .4rem; min-width: 12rem; overflow-wrap: anywhere; }
+.hardware-details summary { cursor: pointer; }
+.slot-inventory button:disabled { opacity: .55; cursor: wait; }
+.slot-table th { position: sticky; top: 0; background: var(--darkened-bg); }
+.slot-badge { display: inline-block; padding: .25rem .5rem; border-radius: .6rem; background: #fff0ca; color: #724500; font-weight: 600; }
+.slot-global { background: #d9f5e6; color: #175836; }
+.slot-custom { background: #e1ebff; color: #1c4794; }
 .slot-status { color: var(--body-quiet-color); font-size: .9rem; }
 .slot-hands { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.15rem; margin-block: 1rem; }
 .slot-hand { min-width: 0; padding: .8rem 1rem 1rem; border: 1px solid var(--hairline-color); border-radius: .6rem; }

@@ -10,10 +10,10 @@ from django.utils import timezone
 from django.views.decorators.debug import sensitive_variables
 from zk.user import User
 
-from . import department_copy, download_picker, roles, transfer_service
+from . import department_copy, download_picker, fingerprint_evidence as evidence, fingerprint_recovery, roles, transfer_service
 from .branch_assignments import INACTIVE, batch_memberships
 from .exchange_archive import (Directory, DownloadBatch, NeedsReview, algorithm, collect, decrypt, download,
-                               identity_stamp, source_stamp, unpack, describe_samples)
+                               identity_stamp, source_stamp, unpack, describe_samples, destination)
 from .download_people import commit_people
 from .fingerprint_device import DeviceBusy, exclusive_device
 from .fingerprint_service import EnrollmentProblem, template_key, pin_key
@@ -322,12 +322,9 @@ def read_source(job, t, entries, serial):
     for entry in rows:
         uid = entry.key
         group = first[uid]
-        if group != second[uid]:
-            group.problem = "Fingerprint reads differed. Only identical slots saved."
-            for slot, raw in list(group.slots.items()):
-                if second[uid].slots.get(slot) != raw:
-                    del group.slots[slot]
-                    group.missing += 1
+        group.reconcile(second[uid])
+        entry.detail.update(verified_slots=len(group.attested),
+                            pending_slots=len(group.slots) - len(group.attested))
 
     def persist(chunk):
         with transaction.atomic(), batch_memberships():
@@ -421,7 +418,7 @@ def restore(job, entry, t, checking):
         raise Unsupported("Fingerprint algorithms differ.")
     for fp in link.fingerprints.all():
         data = decrypt(fp, cipher)
-        if (fp.valid is not True or not fp.verified_at or fp.source_serial != archive.serial
+        if (evidence.status(fp) != evidence.READY or fp.source_serial != archive.serial
                 or fp.source_uid != link.uid or fp.source_pin != link.user_id or fp.algorithm != archive.algorithm):
             raise Conflict("Fingerprint origin or verification has changed.")
         if manifest.get(str(fp.slot)) != [fp.finger, digest(data)]:
@@ -481,6 +478,37 @@ def restore(job, entry, t, checking):
         entry.save()
 
 
+def pending_sources(job, device, entries):
+    # Read only unresolved fingers for the authorized selection. The original records
+    # remain untouched until the operator runs the backed-up recovery command.
+    from django.db.models import Exists, OuterRef
+    people = department_copy.people(*destination(job.options)).filter(pk__in=[e.employee_id for e in entries])
+    selected = [p.pk for p in people if department_copy.eligible(p)]
+    sources = fingerprint_recovery.records().filter(
+        enrollment__employee_id__in=selected, enrollment__active=True).exclude(enrollment__device=device)
+    known = sources.filter(enrollment__employee_id=OuterRef("enrollment__employee_id"),
+                           finger=OuterRef("finger"), valid=True, verified_at__isnull=False)
+    pending = sources.filter(valid__isnull=True).exclude(Exists(known))
+    if not pending.exists():
+        return None
+    last = 0
+
+    def progress(pk, done, total):
+        nonlocal last
+        if done == total or monotonic() - last > 1:
+            job.options["revalidation"] = dict(device=pk, done=done, total=total)
+            job.save(update_fields=["options"])
+            last = monotonic()
+    try:
+        return fingerprint_recovery.preview(pending, retries=0, progress=progress, allowed=lambda: guard(job))
+    except Exception:
+        # Optional recovery must never prevent basic verified registration.
+        return None
+    finally:
+        job.options.pop("revalidation", None)
+        job.save(update_fields=["options"])
+
+
 def process(job, device, entries):
     if Device.objects.filter(ip=device.ip).exclude(pk=device.pk).exists():
         raise Conflict("Duplicate terminal address.")
@@ -489,8 +517,12 @@ def process(job, device, entries):
             serial = check_device(t)
             download_all(job, t, serial)
         return
+    recovery = None
+    if job.options.get("department_copy") and job.state == "Running":
+        recovery = pending_sources(job, device, entries)
     with exclusive_device(f"attendance-{device.pk}"), locked(device), connected(
             device, roster_only=bool(job.source_id)) as (t,):
+        t.recovery = recovery
         serial = check_device(t)
         if job.state == "Downloading":
             download_all(job, t, serial)

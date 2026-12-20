@@ -639,6 +639,22 @@ class FingerprintSync(models.Model):
         return str(self.device)
 
 
+class DeviceCompatibility(models.Model):
+    device = models.OneToOneField(Device, on_delete=models.CASCADE, related_name="compatibility")
+    address = models.GenericIPAddressField()
+    checked_at = models.DateTimeField()
+    state = models.CharField(max_length=32)
+    serial = models.CharField(max_length=128, blank=True)
+    metadata = models.JSONField(default=dict)
+    # Keep direct evidence separate from transient reachability and inferred matches.
+    observation = models.JSONField(default=dict)
+    observed_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
+    observed_at = models.DateTimeField(null=True)
+
+    class Meta:
+        default_permissions = ()
+
+
 class FingerprintTemplate(models.Model):
     enrollment = models.ForeignKey(DeviceEnrollment, on_delete=models.PROTECT, related_name="fingerprints")
     slot = models.PositiveSmallIntegerField()

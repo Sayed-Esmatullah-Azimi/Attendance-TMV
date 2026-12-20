@@ -6,7 +6,7 @@ from django.db.models import Exists, OuterRef, Prefetch
 from django.views.decorators.debug import sensitive_variables
 from zk.user import User
 
-from . import roles, transfer_service
+from . import fingerprint_evidence as evidence, roles, transfer_service
 from .branch_assignments import INACTIVE
 from .exchange_archive import decrypt, destination, save_sample, unpack
 from .fingerprint_service import pin_key, template_key
@@ -15,13 +15,17 @@ from .models import (BranchAssignment, CMSImportBaseline, Device, DeviceEnrollme
 from .transfer_devices import Conflict, Incomplete, Unsupported, digest, profile, terminal_identity
 
 
-def people(branch, department, *, templates=False):
+def people_in_scope(*, templates=False):
     links = DeviceEnrollment.objects.only("employee_id", "user_id")
     if templates:
         links = DeviceEnrollment.objects.prefetch_related("fingerprints")
-    return Employee.objects.filter(branch=branch, department=department).select_related(
+    return Employee.objects.select_related(
         "terminal_profile").annotate(imported=Exists(CMSImportBaseline.objects.filter(
             table="employees", record_id=OuterRef("pk")))).prefetch_related(Prefetch("enrollments", queryset=links))
+
+
+def people(branch, department, *, templates=False):
+    return people_in_scope(templates=templates).filter(branch=branch, department=department)
 
 
 def eligible(person):
@@ -48,13 +52,16 @@ def local_pin(person):
 def members(branch, department):
     # Count distinct locally stored fingers without loading biometric data into the picker.
     fingers = defaultdict(set)
+    records = defaultdict(list)
     saved = FingerprintTemplate.objects.filter(enrollment__active=True, enrollment__employee__branch=branch,
-        enrollment__employee__department=department).exclude(valid=False)
-    for pk, finger in saved.values_list("enrollment__employee_id", "finger"):
-        fingers[pk].add(finger)
+        enrollment__employee__department=department).select_related("enrollment").defer("ciphertext")
+    for fp in saved:
+        records[fp.enrollment.employee_id].append(fp)
+        fingers[fp.enrollment.employee_id].add(fp.finger)
     for person in people(branch, department):
         yield dict(key=person.pk, employee=person.pk, name=str(person).strip(),
-                   pin=local_pin(person), count=len(fingers[person.pk]), selectable=eligible(person))
+                   pin=local_pin(person), count=len(fingers[person.pk]), selectable=eligible(person),
+                   fingerprints=evidence.counts(records[person.pk]))
 
 
 def plan(operator, data, keys, devices):
@@ -132,17 +139,26 @@ def copy_fingers(person, entry, t, user, row, serial):
     cipher = template_key()[0]
     version = t.algorithm()
     candidates = defaultdict(set)
+    pending, incompatible, invalid = set(), set(), set()
+    recovery = getattr(t, "recovery", None)
     for link, fp in samples:
-        if (link.registration_status != "Verified" or not fp.verified_at or fp.valid is not True
-                or not fp.source_serial or fp.source_uid != link.uid or fp.source_pin != link.user_id
-                or fp.algorithm != version or t.mapping.problem_for(fp.finger)):
+        state = evidence.status(fp, t.mapping, version)
+        if state == evidence.PENDING and recovery and recovery.accepts(fp):
+            state = (evidence.READY if recovery.proofs[fp.pk][2] == version
+                     and not t.mapping.problem_for(fp.finger) else evidence.INCOMPATIBLE)
+        if state != evidence.READY:
+            {evidence.PENDING: pending, evidence.INCOMPATIBLE: incompatible,
+             evidence.INVALID: invalid}[state].add(fp.finger)
             continue
         try:
             raw = decrypt(fp, cipher)
         except Exception:
+            pending.add(fp.finger)
             continue
-        if raw:
+        if not evidence.problem(raw, version, native=isinstance(t.connection, evidence.ZK)):
             candidates[fp.finger].add(raw)
+        else:
+            incompatible.add(fp.finger)
     slots = {t.mapping.slots[finger]: next(iter(values)) for finger, values in candidates.items()
              if len(values) == 1}
     present = t.slots_for(user.uid)
@@ -165,9 +181,14 @@ def copy_fingers(person, entry, t, user, row, serial):
             if slot in verified:
                 save_sample(row, slot, finger, verified[slot], cipher, False, serial, version, True)
     entry.fingerprints = len(verified)
-    if len(verified) < len({fp.finger for _, fp in samples}):
-        return "Some fingerprints were incompatible, conflicting or unverified."
-    return ""
+    unresolved = {fp.finger for _, fp in samples} - {name for name, slot in t.mapping.slots.items() if slot in verified}
+    entry.detail["pending_slots"] = len(pending & unresolved)
+    reasons = []
+    for label, names in ((evidence.PENDING, pending), (evidence.INVALID, invalid),
+                         (evidence.INCOMPATIBLE, incompatible), ("Conflicting", unresolved - pending - invalid - incompatible)):
+        if names & unresolved:
+            reasons.append(f"{label}: {len(names & unresolved)}")
+    return "Fingerprints - " + ", ".join(reasons) if reasons else ""
 
 
 @sensitive_variables()

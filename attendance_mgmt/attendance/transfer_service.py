@@ -1,13 +1,11 @@
-import os
 from collections import Counter
 
 from django.db import transaction
-from django.utils import timezone
 
-from . import roles
+from . import fingerprint_evidence as evidence, roles
 from .fingerprint_config import template_context
 from .fingerprint_service import EnrollmentProblem, pin_key, template_key
-from .models import DeviceEnrollment, EmployeeTransfer, FingerprintTemplate, TransferItem
+from .models import DeviceEnrollment, EmployeeTransfer, TransferItem
 from .transfer_devices import Conflict, Incomplete, Unsupported, connected, digest, profile
 
 
@@ -71,7 +69,9 @@ def local_templates(assignment, slots, mapping, cipher, require_all=False, *, te
         data = cipher.decrypt(row.ciphertext[:12], row.ciphertext[12:], context)
         if data != slots[row.slot]:
             raise Conflict("A saved template differs from the device. Review enrollment.")
-        saved[row.slot] = data
+        # Pending local copies may corroborate an exact live read but cannot supply it.
+        if evidence.status(row) == evidence.READY:
+            saved[row.slot] = data
     if require_all and saved != slots:
         raise Conflict("The verified destination template archive changed.")
     return saved
@@ -87,7 +87,7 @@ def mapped_templates(source, target, assignment, user):
     if not live:
         local_templates(assignment, {}, source.mapping, None)
         return {}, None
-    if source.algorithm() != target.algorithm():
+    if source.algorithm() not in evidence.SUPPORTED or source.algorithm() != target.algorithm():
         raise Unsupported("Different fingerprint algorithms. Source registration retained.")
     if not callable(getattr(target.connection, "save_user_template", None)):
         raise Unsupported("Destination template upload unavailable.")
@@ -98,6 +98,9 @@ def mapped_templates(source, target, assignment, user):
     names = {slot: name for name, slot in source.mapping.slots.items()}
     result = {}
     for slot, template in live.items():
+        issue = evidence.problem(template, source.algorithm(), native=isinstance(source.connection, evidence.ZK))
+        if issue:
+            raise Unsupported(issue)
         finger = names.get(slot)
         if not finger or target.mapping.problem_for(finger):
             raise Unsupported(f"No verified source/destination mapping for slot {slot}.")
@@ -263,13 +266,13 @@ def persist(target, item, row, user, slots, cipher, operator):
     roles.audit(operator, item.employee_id, row, role, roles.verified_status(role, user.privilege),
                 before=previous, actual=user.privilege, terminal=target.identity, message="Verified transfer destination.")
     names = {slot: name for name, slot in target.mapping.slots.items()}
-    for slot, data in slots.items():
-        nonce = os.urandom(12)
-        context = template_context(row.pk, target.device.pk, slot)
-        FingerprintTemplate.objects.get_or_create(
-            enrollment=row, slot=slot, defaults=dict(finger=names[slot], captured_at=timezone.now(),
-                                                    ciphertext=nonce + cipher.encrypt(nonce, data, context)),
-        )
+    if slots:
+        from .exchange_archive import save_sample
+        serial = target.connection.get_serialnumber().strip()
+        if digest(serial.upper()) != target.identity or target.slots_for(row.uid) != slots:
+            raise Incomplete("Destination identity or fingerprint readback changed.")
+        for slot, data in slots.items():
+            save_sample(row, slot, names[slot], data, cipher, False, serial, target.algorithm(), True)
 
 
 def verify_target(item, target, user, slots):

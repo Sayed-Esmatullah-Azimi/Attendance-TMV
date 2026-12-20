@@ -85,8 +85,13 @@
                 tr.insertCell().append(box);
                 row.pinCell = tr.insertCell();
                 row.pinCell.textContent = row.pin || "—";
-                for (const value of [row.name, row.count ?? "—"])
-                    tr.insertCell().textContent = value;
+                tr.insertCell().textContent = row.name;
+                const cell = tr.insertCell(), stats = row.fingerprints;
+                cell.textContent = stats && stats["Total Stored"] ?
+                    [stats["Total Stored"] + " stored", stats["Ready for Transfer"] + " ready",
+                     ...["Pending Verification", "Invalid", "Incompatible"].filter(key => stats[key])
+                        .map(key => stats[key] + " " + key.toLowerCase())].join(" · ") : "0";
+                if (stats) cell.title = Object.entries(stats).map(([label, n]) => label + " " + n).join("\n");
                 items.push({tr, choose, row});
             }
             search.oninput = () => {
@@ -144,6 +149,13 @@
                 phase.textContent = job.state === "Checking" ? "Checking device…" : "Copying employees…";
                 bar.max = 2 * job.rows.length;
                 bar.value = (job.state === "Checking" ? job.rows.length : bar.max) - job.pending;
+                if (job.revalidation) {
+                    const {device, done, total} = job.revalidation;
+                    phase.textContent = "Verifying fingerprints on device #" + device +
+                        (total ? " · " + done + "/" + total + " user reads" : " · Connecting…");
+                    if (total) { bar.max = total; bar.value = done; }
+                    else bar.removeAttribute("value");
+                }
                 await new Promise(resolve => setTimeout(resolve, 1500));
                 job = await request("status", {job:job.id});
             }
@@ -172,6 +184,8 @@
         const warnings = result.rows.filter(row => row.warning);
         const lines = ["Copied · " + (c.Transferred || 0), "Already on device · " + (c["Already Exists"] || 0),
             "Skipped or failed · " + failed.length, "Verified fingerprints · " + result.saved];
+        const pending = result.rows.reduce((n, row) => n + (row.pending_slots || 0), 0);
+        if (pending) lines.push("Fingerprints pending verification · " + pending);
         if (warnings.length) lines.push("Credential warnings · " + warnings.length);
         await summary(result, lines, [...failed, ...warnings]);
     }

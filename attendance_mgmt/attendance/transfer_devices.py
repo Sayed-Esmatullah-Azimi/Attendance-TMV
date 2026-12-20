@@ -57,6 +57,8 @@ def connected(*devices, inspect_only=False, roster_only=False, projection=None):
             stack.callback(adapter.close)
             try:
                 terminal = Terminal(device, adapter)
+            except (TimeoutError, ConnectionError) as error:
+                raise Disconnected("Connection lost while reading device identity.") from error
             except (Conflict, Unsupported, Incomplete):
                 raise
             except Exception as error:

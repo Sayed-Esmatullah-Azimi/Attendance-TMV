@@ -1,20 +1,38 @@
-<section class="panel-card management-panel">
-<h3>Fingerprints · {{ finger_count }} distinct fingers saved locally</h3>
-<div class="exchange-hands">
-{% for side, shapes in hands %}
-<figure><svg viewBox="0 0 120 144" role="img" aria-label="{{ side|capfirst }} hand">
-<g {% if side == "right" %}transform="translate(120 0) scale(-1 1)"{% endif %}>
-<path d="M5 80 H77 L91 94 Q85 110 69 122 L68 139 H22 L21 121 Q4 108 5 80" stroke="none"/>
-{% for name,x,y,active in shapes %}<path d="M{{ x }} {{ y }} {% if name == 'thumb' %}L80 98{% else %}V84{% endif %}"{% if active %} class="registered"{% endif %}><title>{{ name }}{% if active %} · saved{% endif %}</title></path>{% endfor %}
-</g></svg><figcaption>{{ side|capfirst }}</figcaption></figure>
-{% endfor %}
-</div>
+<section class="panel-card management-panel employee-fingers" data-employee-fingers aria-labelledby="employee-fingers-heading">
+    <h3 id="employee-fingers-heading">Fingerprints</h3>
+    <p class="employee-fingers-count" aria-live="polite">Registered Fingers <strong data-finger-count>{{ finger_count }}/10</strong></p>
+    <label class="employee-fingers-filter">Device
+        <select data-finger-device>
+            <option value="">All Devices</option>
+            {% for device in finger_devices %}<option value="{{ device.pk }}">{{ device.name }}</option>{% endfor %}
+        </select>
+    </label>
+    <div class="employee-hands">
+        {% for side, fingers in hands %}
+            <figure>
+                {% include "management/employee_fingerprint_hand.html" %}
+                <figcaption>{{ side|capfirst }} Hand</figcaption>
+            </figure>
+        {% endfor %}
+    </div>
+    <div class="employee-finger-popup" id="employee-finger-info" data-finger-popup hidden></div>
+    <ul class="employee-fingers-legend" aria-label="Fingerprint status legend">
+        <li><span data-state="verified"></span>Verified</li>
+        <li><span data-state="none"></span>No fingerprint</li>
+        <li><span data-state="pending"></span>Pending verification</li>
+        <li><span data-state="invalid"></span>Invalid</li>
+    </ul>
+    {{ finger_records|json_script:"employee-finger-records" }}
+    <details class="employee-finger-details">
+    <summary>Fingerprint Details</summary>
 <div class="table-wrap"><table class="management-table">
 <thead><tr><th>Source device</th><th>PIN</th><th>Registration</th><th>Local fingerprints</th><th>Last download</th><th>Available for transfer</th></tr></thead>
 <tbody>{% for row in enrollments %}
 <tr><td>{{ row.device.name }}</td><td>{{ row.user_id|default:"—" }}</td><td>{{ row.registration_status }}</td>
-<td>{% for fp in row.fingerprints.all %}<div>{{ fp.finger_label }} · {{ fp.backup_status }} {{ fp.synced_at|date:"Y-m-d H:i" }}</div>{% empty %}No local fingerprints{% endfor %}</td>
+<td>{% for fp in row.fingerprints.all %}<div>{{ fp.finger_label }} · {{ fp.transfer_status }} {{ fp.synced_at|date:"Y-m-d H:i" }}</div>{% empty %}No local fingerprints{% endfor %}</td>
 <td>{{ row.archive.downloaded|date:"Y-m-d H:i"|default:"—" }}</td>
-<td>{% if row.transfer_problem %}{{ row.transfer_problem }}{% elif user.is_superuser %}<a href="{% url 'local_transfer' %}?employee={{ employee.pk }}">Ready · Local Database</a>{% else %}Ready{% endif %}</td></tr>
+<td>{% for label,total in row.finger_stats.items %}<div>{{ label }} · {{ total }}</div>{% endfor %}
+{% if user.is_superuser %}<a href="{% url 'local_transfer' %}?employee={{ employee.pk }}">Copy employee</a>{% endif %}</td></tr>
 {% empty %}<tr><td colspan="6">Pending registration</td></tr>{% endfor %}</tbody></table></div>
+    </details>
 </section>

@@ -104,12 +104,26 @@ class FingerprintRecoveryBrowserTests(StaticLiveServerTestCase):
                 dark = page.locator("html").evaluate("node => getComputedStyle(node).getPropertyValue('--body-bg').trim()")
                 self.assertNotEqual(light, dark)
                 page.locator("#id_source_device").select_option(str(self.device.pk))
-                page.get_by_role("button", name="Load from Device").click()
+                page.get_by_role("button", name="Load saved custom mapping").click()
                 expect(page.get_by_text("10 of 10 fingers configured")).to_be_visible()
                 expect(page.locator("#id_left_thumb")).to_have_value("0")
                 page.get_by_role("checkbox", name="I verified these slot numbers", exact=False).check()
                 page.get_by_role("button", name="Save Changes").click()
                 expect(page.get_by_text("10 of 10 fingers saved", exact=False)).to_be_visible()
+                from .test_device_compatibility import MetadataOnly
+                with patch("attendance.device_compatibility.PyzkFingerprintAdapter", MetadataOnly):
+                    page.get_by_role("button", name="Check All Devices").click()
+                    expect(page.locator("[data-check-all]")).to_be_enabled()
+                    expect(page.locator("[data-check-progress]")).to_have_text("2 / 2")
+                    expect(page.locator(".hardware-details")).to_have_count(2)
+                    page.get_by_role("button", name="Check Compatibility").first.click()
+                    expect(page.locator("[data-check-progress]")).to_have_text("1 / 1")
+                    expect(page.locator("[data-check-all]")).to_be_enabled()
+                    details = page.locator(".hardware-details").first
+                    details.locator("summary").click()
+                    details.locator("input[type=checkbox]").check()
+                    details.get_by_role("button", name="All match").click()
+                    expect(page.get_by_text("Compatible by Profile", exact=True)).to_be_visible()
 
                 for width, height, _ in sizes:
                     with self.subTest(device_pages_width=width):

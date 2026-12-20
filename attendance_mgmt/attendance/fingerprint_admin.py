@@ -3,14 +3,20 @@ from django.contrib import admin, messages
 from django.core import signing
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
-from django.shortcuts import redirect, render
+from django.http import JsonResponse
+from django.shortcuts import get_object_or_404, redirect, render
+from django.utils import timezone
 from django.urls import path, reverse
 from django.utils.decorators import method_decorator
 from django.views.decorators.http import require_http_methods
 
 from .fingerprint_slots import devices_with_slot_conflicts, global_slot_mapping, validate_slots
 from .forms import DeviceChoiceField, DeviceMultipleChoiceField, FingerSlotForm
-from .models import Device
+from .models import Device, DeviceCompatibility
+from . import device_compatibility as hardware
+from .fingerprint_device import DeviceBusy
+from .fingerprint_slots import slot_mapping
+from .transfer_devices import Conflict
 
 
 GLOBAL_CONFIG_URL = "admin:attendance_globalfingerslotconfiguration_changelist"
@@ -36,7 +42,44 @@ class GlobalFingerSlotAdmin(admin.ModelAdmin):
         return {"change": self.has_change_permission(request)}
 
     def get_urls(self):
-        return [path("", self.admin_site.admin_view(self.configure), name="attendance_globalfingerslotconfiguration_changelist")]
+        return [
+            path("<int:pk>/compatibility/", self.admin_site.admin_view(self.compatibility),
+                 name="attendance_device_compatibility"),
+            path("", self.admin_site.admin_view(self.configure), name="attendance_globalfingerslotconfiguration_changelist"),
+        ]
+
+    @method_decorator(require_http_methods(["POST"]))
+    def compatibility(self, request, pk):
+        if not self.has_change_permission(request) or not request.user.has_perm("attendance.change_device"):
+            raise PermissionDenied
+        device = get_object_or_404(Device, pk=pk)
+        if request.POST.get("action") == "check":
+            try:
+                report = hardware.scan(device)
+            except (DeviceBusy, Conflict):
+                return JsonResponse({"error": "Device busy. Retry later."}, status=409)
+            return JsonResponse({"state": report.state})
+        with transaction.atomic():
+            reports = DeviceCompatibility.objects.select_for_update().in_bulk(field_name="device_id")
+            mapping = slot_mapping(device)
+            token = hardware.evaluate(device, mapping, reports)["token"]
+            try:
+                evidence = signing.loads(request.POST.get("token", ""), salt=hardware.SALT, max_age=900)
+                if not token or evidence != signing.loads(token, salt=hardware.SALT):
+                    raise signing.BadSignature
+            except signing.BadSignature:
+                return JsonResponse({"error": "Review the current mapping again."}, status=409)
+            result = request.POST.get("observation")
+            if result not in ("match", "different") or request.POST.get("observed") != "on":
+                return JsonResponse({"error": "Confirm physical evidence first."}, status=400)
+            report = reports[pk]
+            report.observation = dict(evidence[0], matches=result == "match")
+            report.observed_by = request.user
+            report.observed_at = timezone.now()
+            report.save(update_fields=["observation", "observed_by", "observed_at"])
+            self.log_change(request, device,
+                            f"Device #{pk} physical slot comparison: {result}.")
+        return JsonResponse({"saved": True})
 
     @method_decorator(require_http_methods(["GET", "POST"]))
     def configure(self, request):
@@ -88,7 +131,17 @@ class GlobalFingerSlotAdmin(admin.ModelAdmin):
             elif action == "apply_bulk":
                 return self.apply_bulk(request)
 
+        inventory = []
+        devices = Device.objects.select_related("branch").order_by("name", "pk") if (
+            can_apply_bulk or request.user.has_perm("attendance.view_device")) else Device.objects.none()
+        reports = DeviceCompatibility.objects.in_bulk(field_name="device_id")
+        for device in devices:
+            mapping = current if device.use_global_finger_slots else validate_slots(device.finger_slot_map, "Custom")
+            inventory.append(dict(device=device, mode=mapping.source, slots=len(mapping.slots),
+                                  error=mapping.error, edit=can_apply_bulk,
+                                  **hardware.evaluate(device, mapping, reports)))
         return render(request, "admin/attendance/globalfingerslotconfiguration/configure.html", {
+            "inventory": inventory, "global_count": sum(row["mode"] == "Global" for row in inventory),
             **self.admin_site.each_context(request), "opts": self.model._meta,
             "title": "Global Finger-slot Configuration", "form": form, "source_form": source,
             "bulk_form": bulk, "preview_source": preview_source, "preview_devices": preview_devices,

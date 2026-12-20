@@ -81,10 +81,12 @@ def selection_summary(job, review):
     else:
         for entry in job.entries.all():
             saved = entry.detail.get("saved", entry.status in (*SAVED, "Already Saved"))
-            if not saved and entry.status in FAILED:
+            if not saved and (entry.status in FAILED or entry.status == "Needs Review"):
                 counts["failed"] += 1
             if saved:
                 counts["fingers"] += entry.fingerprints
+                counts["pending_slots"] += entry.detail.get("pending_slots", 0)
+                counts["verified_slots"] += entry.detail.get("verified_slots", 0)
                 if entry.detail.get("created", entry.status == "Downloaded"):
                     counts["new"] += 1
                 elif entry.detail.get("modified") or entry.fingerprints or entry.status == "Updated":
@@ -92,6 +94,8 @@ def selection_summary(job, review):
                 else:
                     counts["unchanged"] += 1
             notes = []
+            if saved and entry.detail.get("pending_slots"):
+                notes.append("Stored fingerprints pending verification. The read did not establish device validity.")
             if entry.status not in ("Downloaded", "Updated", "Already Saved"):
                 reason = identity_reason(entry) if entry.status == "Needs Review" else entry.message or entry.status
                 if saved:
@@ -120,6 +124,7 @@ def selection_summary(job, review):
         total=total, processed=max(0, total-counts["Pending"]) if not busy or job.options.get("listed") else 0,
         created=counts["new"], updated=counts["updated"], unchanged=counts["unchanged"],
         fingerprints=counts["fingers"], skipped=missing-failures, failed=failures, kept=counts["kept"],
+        pending_slots=counts["pending_slots"], verified_slots=counts["verified_slots"],
         downloaded=placed, message=job.message if not busy else "",
         finger_errors=counts["warnings"], exceptions=details, retryable=counts["retry"]))
 
@@ -131,6 +136,7 @@ def download_summary(job, *, review=False):
     counts, reasons = Counter(), Counter()
     exceptions = []
     fingers = created = existing = partial = restricted = kept = retries = 0
+    pending_slots = verified_slots = 0
     if busy:
         for group in job.entries.order_by().values("status").annotate(n=Count("pk"), saved=Sum("fingerprints")):
             counts[group["status"]] = group["n"]
@@ -140,6 +146,8 @@ def download_summary(job, *, review=False):
             counts[entry.status] += 1
             if entry.status in SAVED:
                 fingers += entry.fingerprints
+                pending_slots += entry.detail.get("pending_slots", 0)
+                verified_slots += entry.detail.get("verified_slots", 0)
                 if entry.detail.get("created", entry.status == "Downloaded"):
                     created += 1
                 else:
@@ -174,5 +182,6 @@ def download_summary(job, *, review=False):
         job=job.pk, busy=busy, state=job.state, total=total, processed=total-counts["Pending"],
         downloaded=saved, updated=existing, created=created, existing=existing, target=target,
         fingerprints=fingers, partial=partial, limited=restricted, kept=kept, skipped=skipped,
+        pending_slots=pending_slots, verified_slots=verified_slots,
         omitted=skipped-failed, failed=failed, exceptions=exceptions, reasons=reasons,
         retryable=retries, message=job.message))

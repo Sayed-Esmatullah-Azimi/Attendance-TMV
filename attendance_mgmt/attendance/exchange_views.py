@@ -179,6 +179,7 @@ def snapshot(job):
         counts[e.status] += 1
         detail = {k: v for k, v in e.detail.items() if k in (
             "uid", "count", "privilege", "card", "password", "finger_state", "finger_note", "warning",
+            "verified_slots", "pending_slots",
             "saved_count", "password_reset", "card_saved", "password_saved", "automatic", "assigned")}
         person = people.get(e.employee_id)
         if person:
@@ -198,6 +199,7 @@ def snapshot(job):
     count_progress = 100 * job.options.get("checked", 0) // max(1, len(job.options.get("count_keys", [])))
     return dict(id=job.pk, count_progress=count_progress, state=job.state, message=job.message, rows=rows, counts=counts, backup=job.backup,
                 pending=counts["Pending"], saved=saved, missing=missing, total=job.options.get("total"),
+                revalidation=job.options.get("revalidation"),
                 retry=any(counts[k] for k in service.RETRY), source=job.source_id)
 
 
