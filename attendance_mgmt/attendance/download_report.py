@@ -87,6 +87,8 @@ def selection_summary(job, review):
                 counts["fingers"] += entry.fingerprints
                 counts["pending_slots"] += entry.detail.get("pending_slots", 0)
                 counts["verified_slots"] += entry.detail.get("verified_slots", 0)
+                for key in ("cards_saved", "password_backups", "credentials_unavailable"):
+                    counts[key] += entry.detail.get(key, 0)
                 if entry.detail.get("created", entry.status == "Downloaded"):
                     counts["new"] += 1
                 elif entry.detail.get("modified") or entry.fingerprints or entry.status == "Updated":
@@ -94,6 +96,8 @@ def selection_summary(job, review):
                 else:
                     counts["unchanged"] += 1
             notes = []
+            if entry.detail.get("credentials_unavailable"):
+                notes.append("Some credentials could not be verified or backed up. Review Authentication Methods.")
             if saved and entry.detail.get("pending_slots"):
                 notes.append("Stored fingerprints pending verification. The read did not establish device validity.")
             if entry.status not in ("Downloaded", "Updated", "Already Saved"):
@@ -129,7 +133,9 @@ def selection_summary(job, review):
         fingerprints=counts["fingers"], skipped=missing-failures, failed=failures, kept=counts["kept"],
         pending_slots=counts["pending_slots"], verified_slots=counts["verified_slots"],
         downloaded=placed, message=job.message if not busy else "",
-        finger_errors=counts["warnings"], exceptions=details, retryable=counts["retry"]))
+        finger_errors=counts["warnings"], cards_saved=counts["cards_saved"],
+        password_backups=counts["password_backups"], credentials_unavailable=counts["credentials_unavailable"],
+        exceptions=details, retryable=counts["retry"]))
 
 
 def download_summary(job, *, review=False):

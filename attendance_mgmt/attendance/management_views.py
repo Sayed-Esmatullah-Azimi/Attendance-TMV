@@ -28,7 +28,7 @@ from .forms import (
     DeviceEnrollmentForm, EmployeeForm,
 )
 from .models import Branch, Department, Device, DeviceEnrollment, Employee, FingerprintCapture, FingerprintTemplate
-from . import roles
+from . import authentication_summary, roles
 from .role_access import scoped_employees
 from .branch_assignments import exclude_pair
 from .models import BranchAssignment
@@ -420,12 +420,21 @@ def employees(request):
             pair = {"employee_id": OuterRef("pk"), "device_id": filters["device"]}
             results = results.filter(Exists(assignments.filter(**pair)) | Exists(local.filter(**pair)))
         results = results.prefetch_related(Prefetch(
-            "enrollments", queryset=assignments.order_by("device__name", "device_id"), to_attr="assigned_enrollments",
+            "enrollments", queryset=assignments.select_related("archive").defer("archive__sealed").prefetch_related(
+                Prefetch("fingerprints", queryset=FingerprintTemplate.objects.defer("ciphertext"))
+            ).order_by("device__name", "device_id"), to_attr="assigned_enrollments",
         ), Prefetch("branch_assignments", queryset=local.order_by("device__name", "device_id"), to_attr="local_devices"))
     parameters = request.GET.copy()
     parameters.pop("page", None)
+    page = Paginator(results, 25).get_page(request.GET.get("page"))
+    if can_view_assignments:
+        for employee in page:
+            links = [link for link in employee.assigned_enrollments
+                     if "device" not in filters or str(link.device_id) == filters["device"]]
+            summary, _ = authentication_summary.comparison(links)
+            employee.authentication_icons = authentication_summary.icons(summary)
     return render(request, "management/employees.html", {
-        "page": Paginator(results, 25).get_page(request.GET.get("page")),
+        "page": page,
         "branches": branches, "departments": departments,
         "devices": devices, "can_view_assignments": can_view_assignments,
         "filters": filters, "q": query, "query_string": parameters.urlencode(),
@@ -556,10 +565,12 @@ def employee_details(request, pk):
             })
     hands = [(side, [(key, label) for key, label in FINGERS.items() if key.startswith(side + "_")])
              for side in ("left", "right")]
+    authentication, authentication_devices = authentication_summary.comparison(enrollments)
     return render(request, "management/employee_details.html", {
         "hands": hands, "finger_records": dict(finger_records),
         "finger_count": sum(any(record["state"] != "invalid" for record in records)
                             for records in finger_records.values()),
+        "authentication": authentication, "authentication_devices": authentication_devices,
         "finger_devices": sorted(devices.values(), key=lambda device: (device.name.casefold(), device.pk)),
         "role_label": roles.Role(role).label, "role_description": roles.DESCRIPTIONS[role],
         "role_revision": revision,

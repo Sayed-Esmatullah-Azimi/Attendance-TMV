@@ -1,0 +1,25 @@
+<div class="auth-grid" data-auth-summary="{{ auth_device|default:'' }}" {% if auth_device %}hidden{% endif %}>
+    <article class="auth-card">
+        <h4>{% include "management/authentication_icon.html" with kind="fingerprint" %} Fingerprint</h4>
+        {% include "management/authentication_badge.html" with badge=auth.fingerprint %}
+        <dl><dt>Distinct fingers saved</dt><dd>{{ auth.saved }}/10</dd>
+            <dt>Verified</dt><dd>{{ auth.verified }}</dd>
+            <dt>Ready for transfer</dt><dd>{{ auth.ready }}</dd>
+            <dt>Last sync</dt><dd>{{ auth.fingerprint.last_sync|date:"Y-m-d H:i"|default:"Unknown" }}</dd></dl>
+    </article>
+    <article class="auth-card">
+        <h4>{% include "management/authentication_icon.html" with kind="card" %} RFID Card</h4>
+        {% include "management/authentication_badge.html" with badge=auth.card %}
+        <dl>{% if auth.suffix %}<dt>Card number</dt><dd>••••{{ auth.suffix }}</dd>{% endif %}
+            <dt>Transfer</dt><dd>{{ auth.card.transfer|yesno:"Backup available,Unavailable" }}</dd>
+            <dt>Last sync</dt><dd>{{ auth.card.last_sync|date:"Y-m-d H:i"|default:"Unknown" }}</dd></dl>
+    </article>
+    <article class="auth-card">
+        <h4>{% include "management/authentication_icon.html" with kind="password" %} Password</h4>
+        {% include "management/authentication_badge.html" with badge=auth.password %}
+        {% if auth.password.state == "registered" %}<span class="auth-badge" data-status="backup">Secure backup available</span>{% endif %}
+        {% if auth.password.state == "reset" %}<p>On the destination terminal, open User Management, select the verified employee and set a new password. Test sign-in on that terminal.</p>{% endif %}
+        <dl><dt>Transfer</dt><dd>{{ auth.password.transfer|yesno:"Backup available,Unavailable" }}</dd>
+            <dt>Last sync</dt><dd>{{ auth.password.last_sync|date:"Y-m-d H:i"|default:"Unknown" }}</dd></dl>
+    </article>
+</div>

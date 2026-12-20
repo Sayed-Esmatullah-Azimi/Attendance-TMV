@@ -1,4 +1,5 @@
 """Short-lived, read-only employee picker for the Devices page."""
+from collections import Counter
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from threading import Lock, Timer
@@ -6,6 +7,7 @@ from uuid import uuid4
 
 from django.core import signing
 from django.db.models import Count
+from django.views.decorators.debug import sensitive_variables
 
 from .fingerprint_device import exclusive_device
 from .exchange_archive import Directory
@@ -101,7 +103,26 @@ def validate(ticket, operator, device):
 
 
 @contextmanager
-def session(device, options):
+def session(device, options, retry_uids=()):
+    snapshots, card_counts = {}, Counter()
+    selected = options.get("selected", {})
+
+    @sensitive_variables()
+    def capture(user):
+        card = getattr(user, "card", None)
+        if type(card) is int and card > 0:
+            card_counts[card] += 1
+        identity = Identity(user.uid, user.user_id, user.name)
+        if user.uid in retry_uids or row_key(identity) in selected:
+            snapshots[user.uid] = user
+        return identity
+
+    def prepare(terminal):
+        terminal.credential_snapshots = snapshots
+        terminal.credential_card_counts = card_counts
+        terminal.project_user = None
+        return terminal
+
     held = take(options.get("session"))
     if held:
         stack, terminal = held
@@ -109,9 +130,10 @@ def session(device, options):
             if terminal.device.ip != device.ip or terminal_identity(terminal.connection) != terminal.identity:
                 raise Conflict("Device changed. Reopen Download Employees.")
             # An operator may have changed users while the picker was open.
+            terminal.project_user = capture
             terminal.refresh(roster_only=True)
-            yield terminal
+            yield prepare(terminal)
         return
     with exclusive_device(f"attendance-{device.pk}"), locked(device), connected(
-            device, roster_only=True, projection=Identity) as (terminal,):
-        yield terminal
+            device, roster_only=True, projection=Identity, project_user=capture) as (terminal,):
+        yield prepare(terminal)

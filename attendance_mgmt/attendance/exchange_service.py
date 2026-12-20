@@ -11,7 +11,7 @@ from django.utils import timezone
 from django.views.decorators.debug import sensitive_variables
 from zk.user import User
 
-from . import department_copy, download_picker, fingerprint_evidence as evidence, fingerprint_recovery, roles, transfer_service
+from . import department_copy, download_credentials, download_picker, fingerprint_evidence as evidence, fingerprint_recovery, roles, transfer_service
 from .branch_assignments import INACTIVE, batch_memberships
 from .exchange_archive import (Directory, DownloadBatch, NeedsReview, algorithm, collect, decrypt, download,
                                identity_stamp, source_stamp, unpack, describe_samples, destination)
@@ -218,6 +218,11 @@ def download_all(job, terminal, serial):
         stage(job, "Saving employees")
         with timed(job, "save_employees"):
             commit_people(job, terminal, pending, guard, problem)
+        if guard(job):
+            stage(job, "Saving secure credentials")
+            with timed(job, "save_credentials"):
+                selected = list(job.entries.filter(pk__in=[entry.pk for entry in pending], detail__saved=True))
+                download_credentials.save(job, terminal, serial, selected)
         pending = list(job.entries.filter(status="Pending"))
     if pending and guard(job):
         read_source(job, terminal, pending, serial)
@@ -548,12 +553,13 @@ def pending_sources(job, device, entries):
         job.save(update_fields=["options"])
 
 
+@sensitive_variables()
 def process(job, device, entries):
     if Device.objects.filter(ip=device.ip).exclude(pk=device.pk).exists():
         raise Conflict("Duplicate terminal address.")
     if job.options.get("essential"):
         started = monotonic()
-        with download_picker.session(device, job.options) as t:
+        with download_picker.session(device, job.options, {entry.key for entry in entries}) as t:
             job.options.setdefault("timings_ms", {})["session_and_roster"] = round((monotonic() - started) * 1000)
             # Count native SDK protocol commands without logging their contents.
             send = getattr(t.connection, "_ZK__send_command", None)

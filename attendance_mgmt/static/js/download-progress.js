@@ -63,10 +63,15 @@
             content.style.textAlign = "start";
             if (data.target) content.append(node("strong", data.target));
             const lines = data.essential ? [
-                ["Selected Employees", data.total], ["New Employees Saved", data.created],
+                ["Selected Employees", data.total],
+                ["Employees Downloaded", (data.created || 0) + (data.updated || 0) + (data.unchanged || 0)],
+                ["New Employees Saved", data.created],
                 ["Existing Employees Updated", data.updated],
                 ...(data.unchanged ? [["Already Saved", data.unchanged]] : []),
                 ["Fingerprints Saved", data.fingerprints],
+                ["RFID Cards Saved", data.cards_saved || 0],
+                ["Secure Password Backups", data.password_backups || 0],
+                ["Credentials Unavailable", data.credentials_unavailable || 0],
                 ...(data.skipped ? [["Skipped Employees", data.skipped]] : []),
                 ["Failed Employees", data.failed],
                 ...(data.finger_errors ? [["Fingerprint issues", data.finger_errors]] : []),
@@ -89,7 +94,7 @@
                 content.append(node("h4", "Reasons · one employee may have several"));
                 for (const [reason, count] of reasons) content.append(node("div", count + " × " + reason));
             }
-            const hasDetails = data.essential ? !!(data.failed || data.skipped || data.finger_errors || data.pending_slots || data.kept) : reasons.length > 0;
+            const hasDetails = data.essential ? !!(data.failed || data.skipped || data.finger_errors || data.pending_slots || data.kept || data.credentials_unavailable) : reasons.length > 0;
             const savedWithWarnings = data.essential && data.finger_errors && !data.failed && data.total > 0;
             const failed = !savedWithWarnings && !["Finished", "Cancelled"].includes(data.state)
                 || (data.essential && data.failed > 0 && !data.downloaded && data.state !== "Cancelled");

@@ -3,6 +3,8 @@
 {% load static %}
 {% block style %}<link rel="stylesheet" href="{% static 'css/terminal-roles.css' %}"><link rel="stylesheet" href="{% static 'css/exchange.css' %}">
 <link rel="stylesheet" href="{% static 'css/employee-fingers.css' %}">
+<link rel="stylesheet" href="{% static 'css/employee-authentication.css' %}">
+<script src="{% static 'js/employee-authentication.js' %}" defer></script>
 <script src="{% static 'js/employee-fingers.js' %}" defer></script>{% endblock %}
 {% block content %}
 <div class="page-header">
@@ -26,6 +28,7 @@
     </dl>
 </div>
 {% if perms.attendance.view_deviceenrollment %}
+    {% include "management/employee_authentication.html" %}
     {% include "management/employee_fingers.html" %}
     <section class="panel-card management-panel">
         <div class="management-actions">

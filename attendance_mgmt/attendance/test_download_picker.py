@@ -6,7 +6,7 @@ from zk.finger import Finger
 from zk.user import User
 
 from . import download_picker, exchange_service
-from .exchange_archive import decrypt
+from .exchange_archive import decrypt, unpack
 from .fingerprint_service import template_key
 from .models import (Department, DeviceEnrollment, Employee, EmployeeExchange, FingerprintTemplate,
                      TerminalArchive, TerminalProfile)
@@ -20,7 +20,7 @@ class DownloadPickerTests(TerminalCase):
         self.enterContext(patch.object(exchange_service, "backup_database", return_value="test.sqlite3"))
         self.url = reverse("download_employees", args=[self.source.pk])
         self.department = Department.objects.create(branch=self.target.branch, department_name="Other branch")
-        self.first.people[92] = User(92, "New Person", 6, "private", "2", "00441", 777081)
+        self.first.people[92] = User(92, "New Person", 6, "private", "2", "00441", 777092)
         self.first.slots[92, 0] = b"synthetic-new"
 
     def employees(self):
@@ -61,7 +61,11 @@ class DownloadPickerTests(TerminalCase):
         self.assertEqual((employee.department, employee.branch), (self.department, self.target.branch))
         link = DeviceEnrollment.objects.get(employee=employee)
         self.assertEqual((link.verified_pin,link.verified_uid,link.device_id), ("00441",92,self.source.pk))
-        self.assertFalse(TerminalArchive.objects.exists())
+        archive = TerminalArchive.objects.get(enrollment=link)
+        self.assertEqual((data["cards_saved"], data["password_backups"]), (1, 1))
+        self.assertNotIn(b"private", bytes(archive.sealed))
+        saved = unpack(archive, template_key()[0])
+        self.assertEqual((saved.card, saved.password, saved.privilege), (777092, "private", 6))
         self.assertFalse(TerminalProfile.objects.exists())
         entry = EmployeeExchange.objects.get().entries.get()
         self.assertFalse({"password","card","privilege","verification_mode"} & entry.detail.keys())
@@ -119,7 +123,7 @@ class DownloadPickerTests(TerminalCase):
             bulk.assert_not_called()
             self.assertEqual({call.args[0] for call in single.call_args_list}, {81})
 
-    def test_preserve_encrypted_fingerprints_and_ignore_optional_changes(self):
+    def test_preserve_encrypted_fingerprints_and_existing_credentials(self):
         self.employees()
         self.submit([0,1])
         before = FingerprintTemplate.objects.get(enrollment__uid=92).ciphertext
@@ -127,11 +131,16 @@ class DownloadPickerTests(TerminalCase):
         self.first.people[92].password = "changed"
         self.first.people[92].privilege = 14
         self.employees()
-        self.assertEqual(self.submit([0,1])["unchanged"],2)
+        updated = self.submit([0,1])
+        self.assertEqual((updated["failed"], updated["cards_saved"], updated["password_backups"]), (0, 0, 0), updated)
+        archive = TerminalArchive.objects.get(enrollment__uid=92)
+        saved = unpack(archive, template_key()[0])
+        self.assertEqual((saved.card, saved.password), (777092, "private"))
+        self.assertEqual((archive.manifest["card_state"], archive.manifest["password_state"]), ("conflict", "reset"))
         self.first.slots[92,0] = b"different"
         self.employees()
         report = self.submit([0,1], review=1)
-        self.assertEqual((report["failed"],report["unchanged"],report["finger_errors"]), (0,2,1))
+        self.assertEqual((report["failed"],report["finger_errors"]), (0,1), report)
         self.assertEqual(FingerprintTemplate.objects.get(enrollment__uid=92).ciphertext,before)
         self.assertNotIn("changed",str(report["exceptions"]))
 

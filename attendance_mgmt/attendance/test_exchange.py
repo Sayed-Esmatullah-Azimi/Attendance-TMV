@@ -642,7 +642,8 @@ class ExchangeTests(TerminalCase):
         self.assertEqual(self.second.people[card.enrollments.get().uid].card, 42001)
         self.assertEqual(self.local_copy(manual, card, imported)["counts"], {"Already Exists":3})
         self.assertEqual(self.second.registrations, 3)
-        self.assertFalse(TerminalArchive.objects.exists())
+        self.assertEqual(list(TerminalArchive.objects.values_list("enrollment__device_id", flat=True)),
+                         [self.target.pk])
 
     def test_requested_pin_and_failed_registration_readback(self):
         person = self.local_employee("New")

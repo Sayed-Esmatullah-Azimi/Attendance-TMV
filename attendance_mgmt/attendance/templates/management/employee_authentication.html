@@ -1,0 +1,30 @@
+<section class="panel-card management-panel employee-authentication" data-employee-authentication aria-labelledby="authentication-heading">
+    <h3 id="authentication-heading">Authentication Methods</h3>
+    {% if authentication_devices %}
+        <label>Device
+            <select data-auth-filter>
+                <option value="">All Devices</option>
+                {% for row in authentication_devices %}<option value="{{ row.id }}">{{ row.name }}</option>{% endfor %}
+            </select>
+        </label>
+    {% endif %}
+    {% include "management/authentication_cards.html" with auth=authentication %}
+    {% for row in authentication_devices %}
+        {% include "management/authentication_cards.html" with auth=row.summary auth_device=row.id %}
+    {% endfor %}
+    {% if authentication_devices %}
+    <div class="table-wrap" role="region" aria-label="Authentication by device" tabindex="0"><table class="management-table">
+        <thead><tr><th>Device</th><th>Fingerprints</th><th>RFID Card</th><th>Password</th><th>Last Sync</th><th>Transfer Status</th></tr></thead>
+        <tbody>{% for row in authentication_devices %}
+            <tr data-auth-device="{{ row.id }}">
+                <th scope="row">{{ row.name }}</th>
+                <td>{% include "management/authentication_badge.html" with badge=row.summary.fingerprint %}{% if row.saved %} · {{ row.saved|length }}{% endif %}</td>
+                <td>{% include "management/authentication_badge.html" with badge=row.summary.card %}</td>
+                <td>{% include "management/authentication_badge.html" with badge=row.summary.password %}</td>
+                <td>{{ row.last_sync|date:"Y-m-d H:i"|default:"Unknown" }}</td>
+                <td>{% if row.ready or row.summary.card.transfer or row.summary.password.transfer %}Backup available{% else %}No transferable credentials confirmed{% endif %}</td>
+            </tr>
+        {% endfor %}</tbody>
+    </table></div>
+    {% endif %}
+</section>

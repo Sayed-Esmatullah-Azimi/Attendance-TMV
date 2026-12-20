@@ -46,7 +46,7 @@ def locked(*devices):
 
 
 @contextmanager
-def connected(*devices, inspect_only=False, roster_only=False, projection=None):
+def connected(*devices, inspect_only=False, roster_only=False, projection=None, project_user=None):
     with ExitStack() as stack:
         terminals = []
         for device in devices:
@@ -67,6 +67,7 @@ def connected(*devices, inspect_only=False, roster_only=False, projection=None):
                 raise Conflict("Choose two different physical terminals.")
             stack.enter_context(exclusive_device(terminal.identity))
             terminal.projection = projection
+            terminal.project_user = project_user
             terminal.refresh(inspect_only=inspect_only, roster_only=roster_only)
             terminals.append(terminal)
         yield terminals
@@ -92,13 +93,17 @@ class Terminal:
         self.mapping = slot_mapping(device)
         self.version = None
         self.projection = None
+        self.project_user = None
 
     def refresh(self, inspect_only=False, roster_only=False):
         connection = self.connection
         try:
             users = connection.get_users()
-            self.users = ([self.projection(u.uid, u.user_id, u.name) for u in users]
-                          if self.projection else users)
+            if self.project_user:
+                self.users = [self.project_user(user) for user in users]
+            else:
+                self.users = ([self.projection(u.uid, u.user_id, u.name) for u in users]
+                              if self.projection else users)
         except Exception as error:
             raise Incomplete("Failed to read employees.") from error
         if len(self.users) != connection.users or connection.user_packet_size not in (28, 72):

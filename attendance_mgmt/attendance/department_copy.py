@@ -6,7 +6,7 @@ from django.db.models import Exists, OuterRef, Prefetch
 from django.views.decorators.debug import sensitive_variables
 from zk.user import User
 
-from . import fingerprint_evidence as evidence, roles, transfer_service
+from . import download_credentials, fingerprint_evidence as evidence, roles, transfer_service
 from .branch_assignments import INACTIVE
 from .exchange_archive import decrypt, destination, save_sample, unpack
 from .fingerprint_service import pin_key, template_key
@@ -101,8 +101,9 @@ def credentials(person, entry, terminal):
     archives = DeviceEnrollment.objects.filter(employee=person, user_id=entry.pin, archive__isnull=False).select_related(
         "archive").order_by("-archive__downloaded")
     for link in archives:
-        if (link.registration_status != "Verified" or link.archive.warning
-                or not link.archive.manifest.get("complete")):
+        current = link.archive.manifest.get("credential_version") == download_credentials.VERSION
+        if (not download_credentials.bound(link.archive, link) or link.archive.warning
+                or not (current or link.archive.manifest.get("complete"))):
             continue
         try:
             saved = unpack(link.archive, template_key()[0])
@@ -110,9 +111,18 @@ def credentials(person, entry, terminal):
             notes.append("Saved credentials could not be authenticated.")
             break
         if saved.name == link.verified_name and saved.privilege == 0:
-            card = card or str(saved.card)
-            if not getattr(local, "password_hash", ""):
+            card_observed = download_credentials.observation(link.archive, "card")
+            password_observed = download_credentials.observation(link.archive, "password")
+            if card_observed == "registered":
+                card = card or str(saved.card)
+            elif card_observed in ("conflict", "unknown"):
+                notes.append("Saved card could not be confirmed.")
+            if password_observed == "registered" and not getattr(local, "password_hash", ""):
                 password = saved.password
+            elif password_observed == "reset" or getattr(local, "password_hash", ""):
+                notes.append("Set the password on the destination terminal.")
+        elif saved.privilege != 0:
+            notes.append("Source administrator credentials were not copied.")
         break
     if card and not (card.isascii() and card.isdecimal() and int(card) < 2**32):
         notes.append("Card format unsupported.")
@@ -204,12 +214,20 @@ def copy_employee(job, entry, t, serial, checking):
         row = transfer_service.destination_assignment(t, entry)
         if not row or row.registration_status != "Verified" or t.owner(row).privilege != 0:
             raise Conflict("Destination PIN has no matching verified employee.")
-        user, uid, notes = existing, existing.uid, []
+        desired, notes = credentials(person, entry, t)
+        if desired.card and desired.card != existing.card:
+            notes.append("Destination card differs. Existing credentials retained.")
+        if desired.password and desired.password != existing.password:
+            notes.append("Destination password differs. Existing credentials retained.")
+        user, uid = existing, existing.uid
     else:
         retired = DeviceEnrollment.all_objects.filter(device=t.device, active=False)
         if any(pin and pin_key(pin) == pin_key(entry.pin) for pin in retired.values_list("user_id", flat=True)):
             raise Conflict("Archived destination PIN requires review.")
         user, notes = credentials(person, entry, t)
+        if user.card and any(other.card == user.card for other in t.users):
+            notes.append("Card already assigned on destination. Card skipped.")
+            user.card = 0
         entry.removing = False
         _, uid, row, _ = transfer_service.check_target(t, entry, user, {}, None)
         if t.capacity("users") is None:
@@ -229,18 +247,32 @@ def copy_employee(job, entry, t, serial, checking):
             or not Device.objects.filter(pk=t.device.pk, ip=t.device.ip).exists()):
         raise Conflict("Destination or credentials changed. Select again.")
     entry.target_uid = uid
+    card_verified = False
+    password_verified = False
     if not existing:
         t.register(uid, user)
         t.refresh(roster_only=True)
         actual = t.find(entry.pin)
-        if (not actual or actual.uid != uid or profile(actual) != profile(user)
+        if (not actual or actual.uid != uid or actual.user_id != user.user_id
+                or actual.name != user.name or actual.privilege != user.privilege
                 or terminal_identity(t.connection) != t.identity):
             raise Incomplete("Registration could not be verified on the destination.")
+        card_verified = bool(user.card and actual.card == user.card)
+        password_verified = bool(user.password and actual.password == user.password)
+        if actual.card != user.card:
+            notes.append("Card did not match destination readback.")
+        if actual.password != user.password:
+            notes.append("Password did not match destination readback. Verify or reset it on the terminal.")
         with transaction.atomic():
-            transfer_service.persist(t, entry, row, user, {}, None, job.operator)
+            transfer_service.persist(t, entry, row, actual, {}, None, job.operator)
             row = DeviceEnrollment.objects.get(device=t.device, employee=person, uid=uid)
         user = actual
+    else:
+        card_verified = bool(desired.card and user.card == desired.card)
+        password_verified = bool(desired.password and user.password == desired.password)
     entry.status = "Already Exists" if existing else "Transferred"
+    entry.detail.update(card_verified=card_verified, password_verified=password_verified,
+                        verified_role=user.privilege)
     entry.fingerprints = 0
     try:
         note = copy_fingers(person, entry, t, user, row, serial)
@@ -248,6 +280,12 @@ def copy_employee(job, entry, t, serial, checking):
         note = "Fingerprint restoration could not be verified."
     if note:
         notes.append(note)
+    if user.card or user.password:
+        try:
+            if not download_credentials.save_destination(t, serial, row, user):
+                notes.append("Some destination credentials could not be backed up locally.")
+        except Exception:
+            notes.append("Destination credential backup could not be verified.")
     entry.detail.update(finger_note=note, count=entry.fingerprints)
     entry.message = " ".join(["Registration verified.", *notes])[:255]
     entry.detail["warning"] = bool(notes)

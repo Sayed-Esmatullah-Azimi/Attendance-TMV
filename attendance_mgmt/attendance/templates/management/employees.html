@@ -1,4 +1,6 @@
 {% extends "management/base.html" %}
+{% load static %}
+{% block style %}<link rel="stylesheet" href="{% static 'css/employee-authentication.css' %}">{% endblock %}
 {% block title %}Employees · AttendFlow{% endblock %}
 {% block content %}
 <div class="page-header">
@@ -39,7 +41,7 @@
 </form>
 <div class="section-card table-wrap" role="region" aria-label="Employees table" tabindex="0">
 <table class="management-table">
-    <thead><tr><th scope="col">Employee ID</th><th scope="col">Name</th><th scope="col">Branch</th><th scope="col">Department</th>{% if can_view_assignments %}<th scope="col">Assigned devices</th>{% endif %}<th scope="col">Position</th><th scope="col">Employment status</th>{% if perms.attendance.change_employee or perms.attendance.delete_employee %}<th scope="col">Actions</th>{% endif %}</tr></thead>
+    <thead><tr><th scope="col">Employee ID</th><th scope="col">Name</th><th scope="col">Branch</th><th scope="col">Department</th>{% if can_view_assignments %}<th scope="col">Assigned devices</th><th scope="col">Authentication</th>{% endif %}<th scope="col">Position</th><th scope="col">Employment status</th>{% if perms.attendance.change_employee or perms.attendance.delete_employee %}<th scope="col">Actions</th>{% endif %}</tr></thead>
     <tbody>
         {% for employee in page %}
         <tr>
@@ -56,6 +58,12 @@
                         <div>{{ item.device.name }} #{{ item.device_id }} <small>Assigned</small></div>
                     {% empty %}{% if not assignments %}Not assigned{% endif %}{% endfor %}
                 </td>
+                <td><div class="auth-icons">{% for kind, label, badge in employee.authentication_icons %}
+                    <span class="auth-icon" data-status="{{ badge.state }}" role="img"
+                          title="{{ label }} · {{ badge.label }}" aria-label="{{ label }} · {{ badge.label }}">
+                        {% include "management/authentication_icon.html" %}
+                    </span>
+                {% endfor %}</div></td>
             {% endif %}
             <td>{{ employee.position|default:"—" }}</td><td>{{ employee.employment_status|default:"—" }}</td>
             {% if perms.attendance.change_employee or perms.attendance.delete_employee %}
@@ -65,7 +73,7 @@
                 </div></td>
             {% endif %}
         </tr>
-        {% empty %}<tr><td colspan="{% if perms.attendance.change_employee or perms.attendance.delete_employee %}{% if can_view_assignments %}8{% else %}7{% endif %}{% elif can_view_assignments %}7{% else %}6{% endif %}">No employees match your filters.</td></tr>{% endfor %}
+        {% empty %}<tr><td colspan="{% if perms.attendance.change_employee or perms.attendance.delete_employee %}{% if can_view_assignments %}9{% else %}7{% endif %}{% elif can_view_assignments %}8{% else %}6{% endif %}">No employees match your filters.</td></tr>{% endfor %}
     </tbody>
 </table>
 </div>
