@@ -11,7 +11,7 @@ from django.views.decorators.debug import sensitive_variables
 
 from .exchange_archive import context, unpack
 from .fingerprint_service import EnrollmentProblem, template_key
-from .models import DeviceEnrollment, ExchangeEntry, TerminalArchive, TerminalProfile
+from .models import DeviceEnrollment, ExchangeEntry, TerminalArchive, TerminalProfile, TerminalProvisioning
 from .transfer_devices import digest
 
 VERSION = 1
@@ -98,6 +98,10 @@ def store_chunk(terminal, serial, entries, selected, material, *, record_entries
     for token, owner in TerminalArchive.objects.filter(
         manifest__card_token__in=tokens
     ).values_list("manifest__card_token", "enrollment__employee_id"):
+        owners.setdefault(token, set()).add(owner)
+    for token, owner in TerminalProvisioning.objects.filter(card_token__in=tokens).values_list(
+        "card_token", "profile__employee_id"
+    ):
         owners.setdefault(token, set()).add(owner)
     if cards:
         # Keep legacy manual card values out of query parameters and SQL diagnostics.

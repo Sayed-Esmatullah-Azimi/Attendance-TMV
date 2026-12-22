@@ -11,6 +11,9 @@ https://docs.djangoproject.com/en/5.1/ref/settings/
 """
 
 from pathlib import Path
+import os
+
+DEVICE_RESTART_WAIT_SECONDS = int(os.environ.get("ATTENDANCE_DEVICE_RESTART_WAIT_SECONDS", "60"))
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent

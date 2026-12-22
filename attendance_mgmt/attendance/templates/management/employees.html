@@ -63,7 +63,7 @@
                           title="{{ label }} · {{ badge.label }}" aria-label="{{ label }} · {{ badge.label }}">
                         {% include "management/authentication_icon.html" %}
                     </span>
-                {% endfor %}</div></td>
+                {% endfor %}</div>{% if employee.authentication_pending %}<small>Pending Device Registration</small>{% endif %}</td>
             {% endif %}
             <td>{{ employee.position|default:"—" }}</td><td>{{ employee.employment_status|default:"—" }}</td>
             {% if perms.attendance.change_employee or perms.attendance.delete_employee %}

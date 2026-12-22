@@ -5,6 +5,7 @@ LABELS = {
     "registered": "Registered", "absent": "Not registered", "unknown": "Unknown",
     "pending": "Pending verification", "invalid": "Invalid", "conflict": "Card conflict",
     "reset": "Reset required",
+    "local": "Saved locally",
 }
 METHODS = (("fingerprint", "Fingerprint"), ("card", "RFID Card"), ("password", "Password"))
 
@@ -61,9 +62,26 @@ def aggregate(rows):
     return summary
 
 
-def comparison(links):
+def comparison(links, profile=None, *, include_local=True):
     rows = [device_summary(link) for link in links]
-    return aggregate(rows), [dict(row, summary=aggregate([row])) for row in rows]
+    summary = aggregate(rows)
+    if include_local and profile:
+        pending = getattr(profile, "provisioning", None)
+        if summary["fingerprint"]["state"] in ("unknown", "absent", "pending") and profile.verification_mode == "fingerprint":
+            summary["fingerprint"] = dict(summary["fingerprint"], state="pending", label="Fingerprint Pending")
+        if pending and pending.card_token and summary["card"]["state"] != "registered":
+            summary["card"] = dict(summary["card"], state="local", label="Card Saved Locally", transfer=True)
+        if pending and pending.has_password and summary["password"]["state"] != "registered":
+            summary["password"] = dict(summary["password"], state="local", label="Password Saved Locally", transfer=True)
+        elif profile.verification_mode == "password" and summary["password"]["state"] in ("unknown", "absent"):
+            summary["password"] = dict(summary["password"], state="pending", label="Password Pending")
+        summary["pending_device"] = not any(link.registration_status == "Verified" for link in links)
+    for method, label in (("card", "Card Registered on Device"), ("password", "Password Configured on Device"),
+                          ("fingerprint", "Fingerprint Registered")):
+        if summary[method]["state"] == "registered":
+            summary[method]["label"] = label
+    device_rows = [dict(row, summary=aggregate([row])) for row in rows]
+    return summary, device_rows
 
 
 def icons(summary):

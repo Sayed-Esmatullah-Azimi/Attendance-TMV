@@ -13,6 +13,7 @@ from .fingerprint_service import pin_key, template_key
 from .models import (BranchAssignment, CMSImportBaseline, Device, DeviceEnrollment, Employee,
                      EmployeeExchange, ExchangeEntry, FingerprintTemplate)
 from .transfer_devices import Conflict, Incomplete, Unsupported, digest, profile, terminal_identity
+from .terminal_provisioning import open_credentials
 
 
 def people_in_scope(*, templates=False):
@@ -124,6 +125,15 @@ def credentials(person, entry, terminal):
         elif saved.privilege != 0:
             notes.append("Source administrator credentials were not copied.")
         break
+    pending = getattr(local, "provisioning", None)
+    if pending and local.user_id == entry.pin:
+        try:
+            pending_card, pending_password = open_credentials(pending, local, template_key())
+            card = getattr(local, "card_number", "") or pending_card or card
+            if not local.password_hash:
+                password = pending_password or password
+        except Exception:
+            notes.append("Locally saved terminal credentials could not be authenticated.")
     if card and not (card.isascii() and card.isdecimal() and int(card) < 2**32):
         notes.append("Card format unsupported.")
         card = ""

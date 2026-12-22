@@ -62,7 +62,7 @@ class CredentialDownloadTests(TerminalCase):
                                                user_id=link.user_id, uid=35, verified_pin=link.user_id,
                                                verified_uid=35, verified_name=link.verified_name)
         page = self.client.get(reverse("employee_details", args=[link.employee_id]))
-        for label in ("Authentication Methods", "Secure backup available", "••••9017", other.device.name):
+        for label in ("Authentication Methods", "Secure backup", "••••9017", other.device.name):
             self.assertContains(page, label)
         self.assertNotContains(page, "fixture-")
         self.assertNotContains(page, "89017")

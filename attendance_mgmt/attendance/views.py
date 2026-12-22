@@ -13,6 +13,7 @@ from django.utils import timezone
 conn = None
 attendance_logs = None
 KABUL_TIMEZONE = ZoneInfo("Asia/Kabul")
+DEVICE_PORT = 4370
 
 
 def _format_device_error(error):
@@ -72,8 +73,14 @@ def _fetch_attendance_logs(device, start_date, end_date, active_conn=None):
                 pass
 
 
-def _connect_to_device(device):
-    zk = ZK(device.ip, port=4370, password=device.password, timeout=15)
+def _connect_to_device(device, *, timeout=15, transport=None):
+    options = {}
+    if transport:
+        options = {"ommit_ping": True, "force_udp": transport == "udp"}
+    zk = ZK(device.ip, port=DEVICE_PORT, password=device.password, timeout=timeout, **options)
+    if transport == "tcp":
+        # The caller has already probed the port with its own bounded timeout.
+        zk.helper.test_tcp = lambda: 0
     try:
         return zk.connect()
     except Exception:
@@ -145,18 +152,23 @@ def device_details(request, device_id):
 
 def connect(request):
     global conn
+    from .fingerprint_device import DeviceBusy, exclusive_device
+    from .transfer_devices import Conflict, locked
 
     try:
         device_id = request.POST.get('device')
         device = Device.objects.get(id=device_id)
-        conn = _connect_to_device(device)
-        conn._attendflow_device_pk = device.pk
+        with exclusive_device(f"attendance-{device.pk}"), locked(device):
+            conn = _connect_to_device(device)
+            conn._attendflow_device_pk = device.pk
         return JsonResponse({
             'is_connected': conn.is_connect,
             'device_id': device.id,
             'success': True,
             'message': 'Device connected successfully.'
         })
+    except (DeviceBusy, Conflict):
+        return JsonResponse({"success": False, "message": "Another terminal operation is in progress."}, status=409)
     except Device.DoesNotExist:
         return JsonResponse({
             'device_id': request.POST.get('device'),

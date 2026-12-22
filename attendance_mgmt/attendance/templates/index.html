@@ -6,6 +6,10 @@
 <script defer src="{% static 'js/download-progress.js' %}?v=9"></script>
 <script defer src="{% static 'js/download-employees.js' %}?v=6"></script>
 {% endif %}
+{% if user.is_superuser and user.is_staff %}
+<link rel="stylesheet" href="{% static 'css/device-restart.css' %}?v=2">
+<script defer src="{% static 'js/device-restart.js' %}?v=2"></script>
+{% endif %}
 {% endblock %}
 
 {% block content %}
@@ -45,7 +49,7 @@
         </div>
 
         <div class="section-card">
-        <div class="table-wrap" role="region" aria-label="Device directory" tabindex="0">
+        <div class="table-wrap" data-restart-directory role="region" aria-label="Device directory" tabindex="0">
             <table>
                 <thead>
                 <tr>
@@ -95,6 +99,14 @@
                                 {% endif %}
                                 <button type="button" class="btn btn-secondary btn-sm" data-again-connect>Connect</button>
                                 {% if user.is_superuser and user.is_staff %}<a class="btn btn-secondary btn-sm" data-download-employees aria-haspopup="dialog" href="{% url 'download_employees' device.pk %}">Download Employees</a>{% endif %}
+                                {% if user.is_superuser and user.is_staff %}
+                                <button type="button" class="btn btn-sm device-restart" data-restart="{% url 'device_restart' device.pk %}"
+                                        data-address="{{ device.ip }}" title="Restart Device" aria-label="Restart Device" aria-haspopup="dialog">
+                                    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8m0-5v5h5"/></svg>
+                                </button>
+                                <button type="button" class="btn btn-secondary btn-sm" data-restart-retry hidden>Retry Connection</button>
+                                <small data-restart-warning role="status" hidden></small>
+                                {% endif %}
                                 <div class="row-actions">
                                 {% if user.is_staff and perms.attendance.change_device %}
                                     <a class="row-edit" href="{% url 'admin:attendance_device_change' device.pk %}">Edit device</a>
@@ -194,6 +206,7 @@
         }
 
         async function processConnectionRow(row) {
+            if (row.dataset.restarting) return false;
             row.dataset.failure = "";
             setConnectionStatus(row, "checking");
             try {
@@ -265,6 +278,7 @@
         }
 
         async function processRow(row) {
+            if (row.dataset.restarting) return false;
             setRowStatus(row, "fetching");
             try {
                 await fetchDevice(row);
@@ -283,7 +297,7 @@
                 allConnectButton.disabled = true;
                 window.appNotify("info", `Checking ${row.dataset.deviceName}...`);
                 const connected = await processConnectionRow(row);
-                allConnectButton.disabled = !!document.querySelector("[data-connect-status] .status-spinner");
+                allConnectButton.disabled = !!document.querySelector("[data-device-row]:not([data-restarting]) [data-connect-status] .status-spinner");
                 window.appNotify(
                     connected ? "success" : "error",
                     connected ? "Device connected successfully." : row.querySelector("[data-connect-status]").title || "Unable to connect to the device."
@@ -313,7 +327,7 @@
 
         if (allConnectButton) {
             allConnectButton.addEventListener("click", async function() {
-                const rows = Array.from(document.querySelectorAll("[data-device-row]"));
+                const rows = Array.from(document.querySelectorAll("[data-device-row]:not([data-restarting])"));
                 let connectedCount = 0;
                 let failedCount = 0;
 
@@ -341,7 +355,7 @@
 
                 allConnectRunning = false;
                 document.querySelectorAll("[data-again-connect]").forEach((button) => {
-                    if (button.style.display !== "none") {
+                    if (button.style.display !== "none" && !button.closest("[data-device-row]").dataset.restarting) {
                         button.disabled = false;
                     }
                 });
@@ -360,7 +374,7 @@
                     return;
                 }
 
-                const rows = Array.from(document.querySelectorAll("[data-device-row]"));
+                const rows = Array.from(document.querySelectorAll("[data-device-row]:not([data-restarting])"));
                 let successCount = 0;
                 let failedCount = 0;
 

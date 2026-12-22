@@ -13,7 +13,7 @@ from zk.user import User
 
 from .download_credentials import store_chunk
 from .fingerprint_service import template_key
-from .models import Device, DeviceEnrollment, Employee, EmployeeExchange, ExchangeEntry, FingerprintTemplate
+from .models import Device, DeviceEnrollment, Employee, EmployeeExchange, ExchangeEntry, FingerprintTemplate, TerminalProfile
 from .test_fingerprint_browser import expect, sync_playwright
 
 
@@ -24,6 +24,8 @@ class AuthenticationBrowserTests(StaticLiveServerTestCase):
         operator = get_user_model().objects.create_superuser(username="auth-browser")
         self.client.force_login(operator)
         employee = Employee.objects.create(first_name="Sample", last_name="Employee")
+        pending = Employee.objects.create(first_name="Pending", last_name="Employee")
+        TerminalProfile.objects.create(employee=pending, user_id="654")
         with patch.dict(os.environ, {"ATTENDANCE_FINGERPRINT_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}):
             material = template_key()
             cipher = material[0]
@@ -55,27 +57,55 @@ class AuthenticationBrowserTests(StaticLiveServerTestCase):
                  "value": self.client.cookies[settings.SESSION_COOKIE_NAME].value, "url": self.live_server_url}])
             page = context.new_page()
             page.goto(self.live_server_url + reverse("employee_details", args=[employee.pk]))
+            page.evaluate("document.documentElement.dataset.theme = 'light'")
             panel = page.locator("[data-employee-authentication]")
             expect(panel.get_by_role("heading", name="Authentication Methods")).to_be_visible()
             expect(panel.locator(".auth-grid:visible")).to_have_count(1)
-            expect(panel.locator(".auth-grid:visible")).to_contain_text("Secure backup available")
+            cards = panel.locator(".auth-grid:visible .auth-card")
+            expect(cards.nth(2)).to_contain_text("Secure backup")
+            expect(cards.nth(2).locator("dd").first).to_have_text("Available")
             expect(panel.locator(".auth-grid:visible")).to_contain_text("••••3638")
+            boxes = [card.bounding_box() for card in cards.all()]
+            self.assertEqual(len({round(box["width"]) for box in boxes}), 1)
+            self.assertEqual(len({round(box["height"]) for box in boxes}), 1)
+            self.assertEqual(len({round(box["y"]) for box in boxes}), 1)
+            expect(panel.get_by_text("Fingerprint last sync", exact=True).first).to_be_hidden()
             self.assertNotIn("abc123", page.content())
             self.assertNotIn("54363638", page.content())
             path = Path(__file__).resolve().parents[2] / "artifacts" / "authentication-methods"
             capture = os.environ.get("ATTENDANCE_AUTH_SCREENSHOTS") == "1"
             if capture:
                 path.mkdir(parents=True, exist_ok=True)
-                panel.screenshot(path=path / "employee-details-authentication.png")
+                panel.screenshot(path=path / "authentication-redesign-desktop.png")
+            page.set_viewport_size({"width": 900, "height": 900})
+            boxes = [card.bounding_box() for card in cards.all()]
+            self.assertEqual(round(boxes[0]["y"]), round(boxes[1]["y"]))
+            self.assertGreater(boxes[2]["y"], boxes[0]["y"])
+            panel.locator(".auth-details summary").click()
+            expect(panel.locator(".auth-metrics:visible")).to_contain_text("Fingerprint last sync")
             panel.locator("select").select_option(label="Testing Device")
             expect(panel.locator(".auth-grid:visible")).to_contain_text("Not registered")
             expect(panel.locator("tbody tr:visible")).to_have_count(1)
             panel.locator("select").select_option(label="Training Device")
             expect(panel.locator(".auth-grid:visible")).to_contain_text("Reset required")
+            expect(panel.locator(".auth-metrics:visible")).to_contain_text("set a new password")
+            panel.locator(".auth-details summary").click()
             page.set_viewport_size({"width": 390, "height": 844})
+            page.evaluate("document.documentElement.dataset.theme = 'auto'")
             page.emulate_media(color_scheme="dark")
             panel.locator("select").select_option(label="Testing Device")
+            boxes = [card.bounding_box() for card in cards.all()]
+            self.assertEqual(len({round(box["x"]) for box in boxes}), 1)
+            self.assertEqual(len({round(box["y"]) for box in boxes}), 3)
             self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
             if capture:
-                panel.screenshot(path=path / "employee-details-authentication-mobile-dark.png")
+                panel.screenshot(path=path / "authentication-redesign-mobile-dark.png")
+            page.set_viewport_size({"width": 1360, "height": 900})
+            page.goto(self.live_server_url + reverse("employee_details", args=[pending.pk]))
+            page.evaluate("document.documentElement.dataset.theme = 'dark'")
+            expect(panel.locator(".auth-heading")).to_contain_text("Pending Device Registration")
+            expect(panel.locator(".auth-grid")).not_to_contain_text("Pending Device Registration")
+            expect(cards).to_have_count(3)
+            if capture:
+                panel.screenshot(path=path / "authentication-redesign-pending.png")
             browser.close()

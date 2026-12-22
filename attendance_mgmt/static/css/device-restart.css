@@ -1,0 +1,18 @@
+.btn.device-restart {
+    color: var(--restart-icon, #9a4311);
+    background: var(--restart-background, #fff3e2);
+    border: 1px solid currentColor;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 2.25rem;
+}
+.btn.device-restart:hover:not(:disabled) { filter: brightness(.92); }
+.device-restart svg path { fill: none; stroke: currentColor; }
+[data-theme="dark"] .device-restart { --restart-icon: #ffb76c; --restart-background: #3b271a; }
+@media (prefers-color-scheme: dark) {
+    [data-theme="auto"] .device-restart { --restart-icon: #ffb76c; --restart-background: #3b271a; }
+}
+[data-restarting] .action-group a[aria-disabled="true"] { pointer-events: none; opacity: .6; }
+[data-restart-retry][hidden], [data-restart-warning][hidden] { display: none; }
+[data-restart-warning] { flex-basis: 100%; color: var(--muted); }

@@ -485,6 +485,16 @@ class TerminalProfile(models.Model):
         ]
 
 
+class TerminalProvisioning(models.Model):
+    profile = models.OneToOneField(TerminalProfile, on_delete=models.CASCADE, related_name="provisioning")
+    sealed = models.BinaryField(editable=False)
+    card_token = models.CharField(max_length=64, null=True, unique=True, editable=False)
+    has_password = models.BooleanField(default=False, editable=False)
+
+    class Meta:
+        default_permissions = ()
+
+
 class TerminalOperator(models.Model):
     operator = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
     profile = models.OneToOneField(TerminalProfile, on_delete=models.PROTECT)

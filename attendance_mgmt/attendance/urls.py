@@ -1,6 +1,7 @@
 from django.urls import path
 from . import exchange_views, fingerprint_backup_views
-from . import fingerprint_views, management_views, transfer_views, views
+from . import employee_excel
+from . import device_restart, fingerprint_views, management_views, transfer_views, views
 from .models import Branch, Department, Device, DeviceEnrollment, Employee
 
 urlpatterns = [
@@ -15,6 +16,10 @@ urlpatterns = [
     path("fetch-attendance/<int:device_id>", views.device_details, name="device_details"),
     path("connect/", views.connect, name="connect"),
     path("check-connection/", views.check_connection, name="check_connection"),
+    path("devices/<int:pk>/restart/", device_restart.start, name="device_restart"),
+    path("devices/<int:pk>/restart/<int:restart_id>/", device_restart.status, name="device_restart_status"),
+    path("devices/<int:pk>/restart/<int:restart_id>/retry/", device_restart.retry_connection,
+         name="device_restart_retry_connection"),
     path("devices/<int:pk>/employees/", management_views.device_employees, name="device_employees"),
     path("devices/<int:pk>/delete/", management_views.delete_record, {"model": Device}, name="delete_device"),
     path("fetch-attendance/", views.fetch_attendance, name="fetch_attendance"),
@@ -28,6 +33,10 @@ urlpatterns = [
     path("departments/<int:parent_pk>/add-child/", management_views.add_department, name="add_child_department"),
     path("departments/<int:department_pk>/employees/add/", management_views.add_employee,
          name="add_department_employee"),
+    path("departments/<int:department_pk>/branches/<int:branch_pk>/import-employees/",
+         employee_excel.import_employees, name="import_department_employees"),
+    path("departments/<int:department_pk>/branches/<int:branch_pk>/import-employees/template/",
+         employee_excel.template, name="department_employee_excel_template"),
     path("departments/<int:pk>/edit/", management_views.edit_department, name="edit_department"),
     path("departments/<int:pk>/delete/", management_views.delete_record, {"model": Department}, name="delete_department"),
     path("employees/", management_views.employees, name="employees"),

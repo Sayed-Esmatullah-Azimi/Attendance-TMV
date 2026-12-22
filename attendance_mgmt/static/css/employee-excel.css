@@ -1,0 +1,23 @@
+.employee-excel {
+    width: min(36rem, calc(100vw - 2rem));
+    max-height: min(85vh, 45rem);
+    box-sizing: border-box;
+    padding: 1.3rem;
+    border: 1px solid var(--border);
+    border-radius: .85rem;
+    background: var(--surface, Canvas);
+    color: var(--text, CanvasText);
+}
+.employee-excel::backdrop { background: #0f172a8c; }
+.employee-excel h3 { margin-top: 0; }
+.employee-excel dl { display: grid; grid-template-columns: auto 1fr; gap: .45rem .85rem; }
+.employee-excel dt { color: var(--muted); }
+.employee-excel dd { margin: 0; font-weight: 650; }
+.employee-excel-upload { margin-block: 1rem; padding: .85rem; border: 1px dashed var(--border); border-radius: .55rem; }
+.employee-excel-upload label { display: block; margin-bottom: .35rem; }
+.employee-excel-upload input { max-width: 100%; }
+.employee-excel [data-excel-issues] { max-height: 13rem; overflow: auto; padding-inline-start: 1.35rem; }
+.employee-excel [data-excel-preview] { max-height: 12rem; margin-block: .65rem; }
+.employee-excel [data-excel-preview][hidden] { display: none; }
+.employee-excel caption { text-align: start; }
+.department-tree [data-selected-employees]:empty { display: none; }

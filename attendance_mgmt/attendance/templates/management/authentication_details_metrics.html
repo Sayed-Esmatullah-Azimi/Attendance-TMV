@@ -1,0 +1,12 @@
+<div class="auth-metrics" data-auth-summary="{{ auth_device|default:'' }}"{% if auth_device %} hidden{% endif %}>
+    <dl>
+        <dt>Verified fingerprints</dt><dd>{{ auth.verified }}</dd>
+        <dt>Fingerprints ready for transfer</dt><dd>{{ auth.ready }}</dd>
+        <dt>Fingerprint last sync</dt><dd>{{ auth.fingerprint.last_sync|date:"Y-m-d H:i"|default:"Unknown" }}</dd>
+        <dt>RFID card last sync</dt><dd>{{ auth.card.last_sync|date:"Y-m-d H:i"|default:"Unknown" }}</dd>
+        <dt>Password last sync</dt><dd>{{ auth.password.last_sync|date:"Y-m-d H:i"|default:"Unknown" }}</dd>
+    </dl>
+    {% if auth.password.state == "reset" %}
+        <p>On the destination terminal, open User Management, select the verified employee and set a new password. Test sign-in on that terminal.</p>
+    {% endif %}
+</div>

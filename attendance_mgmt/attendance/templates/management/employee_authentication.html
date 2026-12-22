@@ -1,7 +1,12 @@
 <section class="panel-card management-panel employee-authentication" data-employee-authentication aria-labelledby="authentication-heading">
-    <h3 id="authentication-heading">Authentication Methods</h3>
+    <header class="auth-heading">
+        <h3 id="authentication-heading">Authentication Methods</h3>
+        {% if authentication.pending_device %}
+            <span class="auth-badge" data-status="pending">Pending Device Registration</span>
+        {% endif %}
+    </header>
     {% if authentication_devices %}
-        <label>Device
+        <label class="auth-filter">Device
             <select data-auth-filter>
                 <option value="">All Devices</option>
                 {% for row in authentication_devices %}<option value="{{ row.id }}">{{ row.name }}</option>{% endfor %}
@@ -12,6 +17,12 @@
     {% for row in authentication_devices %}
         {% include "management/authentication_cards.html" with auth=row.summary auth_device=row.id %}
     {% endfor %}
+    <details class="auth-details">
+        <summary>Details</summary>
+        {% include "management/authentication_details_metrics.html" with auth=authentication %}
+        {% for row in authentication_devices %}
+            {% include "management/authentication_details_metrics.html" with auth=row.summary auth_device=row.id %}
+        {% endfor %}
     {% if authentication_devices %}
     <div class="table-wrap" role="region" aria-label="Authentication by device" tabindex="0"><table class="management-table">
         <thead><tr><th>Device</th><th>Fingerprints</th><th>RFID Card</th><th>Password</th><th>Last Sync</th><th>Transfer Status</th></tr></thead>
@@ -27,4 +38,5 @@
         {% endfor %}</tbody>
     </table></div>
     {% endif %}
+    </details>
 </section>

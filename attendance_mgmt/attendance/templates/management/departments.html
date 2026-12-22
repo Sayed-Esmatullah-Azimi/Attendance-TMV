@@ -1,4 +1,9 @@
 {% extends "management/base.html" %}
+{% load static %}
+{% block style %}
+<link rel="stylesheet" href="{% static 'css/employee-excel.css' %}">
+<script defer src="{% static 'js/employee-excel.js' %}"></script>
+{% endblock %}
 {% block title %}Departments · AttendFlow{% endblock %}
 {% block content %}
 <div class="page-header">
@@ -15,11 +20,13 @@
                 {% if not selected.branch_id %}<small>Editing this shared department affects all branches.</small>{% endif %}
             </div>
             <div class="management-actions">
-            {% if perms.attendance.add_department %}
-                <a class="btn btn-secondary" href="{% url 'add_child_department' selected.pk %}{% if not selected.branch_id and selected_branch %}?branch={{ selected_branch.pk }}{% endif %}">Add Subdepartment</a>
-            {% endif %}
             {% if perms.attendance.view_employee and perms.attendance.add_employee %}
                 <a class="btn btn-success" href="{% url 'add_department_employee' selected.pk %}{% if not selected.branch_id and selected_branch %}?branch={{ selected_branch.pk }}{% endif %}">Add Employee</a>
+                {% if selected_branch %}<button type="button" class="btn btn-secondary" data-employee-excel-open aria-haspopup="dialog">Import Employees</button>
+                {% else %}<button type="button" class="btn btn-secondary" disabled title="Select this shared department under its branch to import employees">Import Employees</button>{% endif %}
+            {% endif %}
+            {% if perms.attendance.add_department %}
+                <a class="btn btn-secondary" href="{% url 'add_child_department' selected.pk %}{% if not selected.branch_id and selected_branch %}?branch={{ selected_branch.pk }}{% endif %}">Add Subdepartment</a>
             {% endif %}
             {% if perms.attendance.change_department %}
                 <a class="btn row-edit" href="{% url 'edit_department' selected.pk %}">Edit Department</a>
@@ -39,4 +46,28 @@
     {% endif %}
     {% include "management/department_tree.html" %}
 </section>
+{% if selected and selected_branch and perms.attendance.view_employee and perms.attendance.add_employee %}
+<dialog class="employee-excel" data-employee-excel aria-labelledby="employee-excel-title">
+    <form method="post" enctype="multipart/form-data" action="{% url 'import_department_employees' selected.pk selected_branch.pk %}">
+        {% csrf_token %}
+        <h3 id="employee-excel-title">Import Employees</h3>
+        <dl><dt>Selected Branch</dt><dd>{{ selected_branch }}</dd>
+            <dt>Selected Department</dt><dd>{{ selected_path }}</dd></dl>
+        <a class="btn btn-secondary" href="{% url 'department_employee_excel_template' selected.pk selected_branch.pk %}">Download Excel Template</a>
+        <div class="employee-excel-upload"><label for="employee-excel-file">Excel workbook (.xlsx)</label>
+            <input type="file" id="employee-excel-file" name="workbook" accept=".xlsx" required></div>
+        <p role="status" data-excel-status></p>
+        <div class="table-wrap" data-excel-preview hidden><table class="management-table">
+            <caption>Preview of up to 12 employees ready to import</caption>
+            <thead><tr><th scope="col">User ID</th><th scope="col">Employee Name</th></tr></thead><tbody></tbody>
+        </table></div>
+        <ul data-excel-issues hidden></ul>
+        <div class="management-actions">
+            <button type="submit" class="btn btn-secondary" value="preview">Preview Import</button>
+            <button type="submit" class="btn btn-success" value="import" disabled>Import</button>
+            <button type="button" class="btn btn-secondary" data-excel-cancel>Cancel</button>
+        </div>
+    </form>
+</dialog>
+{% endif %}
 {% endblock %}

@@ -416,6 +416,8 @@ def employees(request):
         results = results.filter(matches)
     results = results.filter(**{f"{name}_id": value for name, value in filters.items() if name != "device"})
     if can_view_assignments:
+        results = results.select_related("terminal_profile__provisioning").defer(
+            "terminal_profile__provisioning__sealed")
         if "device" in filters:
             pair = {"employee_id": OuterRef("pk"), "device_id": filters["device"]}
             results = results.filter(Exists(assignments.filter(**pair)) | Exists(local.filter(**pair)))
@@ -431,8 +433,10 @@ def employees(request):
         for employee in page:
             links = [link for link in employee.assigned_enrollments
                      if "device" not in filters or str(link.device_id) == filters["device"]]
-            summary, _ = authentication_summary.comparison(links)
+            summary, _ = authentication_summary.comparison(links, getattr(employee, "terminal_profile", None),
+                                                           include_local="device" not in filters)
             employee.authentication_icons = authentication_summary.icons(summary)
+            employee.authentication_pending = summary.get("pending_device", False)
     return render(request, "management/employees.html", {
         "page": page,
         "branches": branches, "departments": departments,
@@ -489,7 +493,7 @@ def edit_employee(request, pk):
 @require_http_methods(["GET"])
 def employee_details(request, pk):
     employee = get_object_or_404(Employee.objects.select_related("branch", "department", "manager",
-                                                               "terminal_profile"), pk=pk)
+        "terminal_profile__provisioning").defer("terminal_profile__provisioning__sealed"), pk=pk)
     sections = {}
     for label, names in EMPLOYEE_SECTIONS.items():
         sections[label] = [
@@ -565,7 +569,8 @@ def employee_details(request, pk):
             })
     hands = [(side, [(key, label) for key, label in FINGERS.items() if key.startswith(side + "_")])
              for side in ("left", "right")]
-    authentication, authentication_devices = authentication_summary.comparison(enrollments)
+    authentication, authentication_devices = authentication_summary.comparison(
+        enrollments, getattr(employee, "terminal_profile", None) if can_view_enrollment else None)
     return render(request, "management/employee_details.html", {
         "hands": hands, "finger_records": dict(finger_records),
         "finger_count": sum(any(record["state"] != "invalid" for record in records)

@@ -654,6 +654,19 @@ class ExchangeTests(TerminalCase):
         self.assertEqual(self.local_copy(person, pins=pins)["counts"], {"Transferred":1})
         self.assertEqual(person.enrollments.get().verified_pin, "403")
 
+    def test_encrypted_local_credentials_are_provisioned_without_source(self):
+        from .fingerprint_service import template_key
+        from .terminal_provisioning import seal
+
+        person = self.local_employee("Imported locally", "0071")
+        seal(person.terminal_profile, "00014920", "007421", template_key()).save()
+        self.first.offline = True
+        result = self.local_copy(person)
+        self.assertEqual(result["counts"], {"Transferred": 1}, result)
+        actual = next(iter(self.second.people.values()))
+        self.assertEqual((actual.card, actual.password, actual.privilege), (14920, "007421", 0))
+        self.assertNotIn("007421", str(result))
+
     def test_department_conflicts_and_eligibility(self):
         one = self.local_employee("First", "42")
         two = self.local_employee("Second", "042")
