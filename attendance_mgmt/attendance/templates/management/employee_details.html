@@ -119,7 +119,9 @@
                             <td>{% if enrollment.actual_privilege == 14 %}Administrator (14){% elif enrollment.actual_privilege == 0 %}User (0){% else %}{{ enrollment.actual_privilege|default_if_none:"Not checked" }}{% endif %}</td>
 
                     <td>{{ enrollment.last_sync|date:"Y-m-d H:i:s"|default:"—" }}</td>
-                    <td>{% for fingerprint in enrollment.fingerprints.all %}<div>{{ fingerprint.finger_label }} · {{ fingerprint.slot }} · {{ fingerprint.captured_at|date:"Y-m-d H:i:s" }}</div>{% empty %}—{% endfor %}</td>
+                    <td>{% for fingerprint in enrollment.fingerprints.all %}<div>{{ fingerprint.finger_label }} · {{ fingerprint.slot }} · {{ fingerprint.captured_at|date:"Y-m-d H:i:s" }}
+                        {% if perms.attendance.delete_fingerprinttemplate and not request.terminal_unit %}<a class="row-danger" href="{% url 'delete_fingerprint_record' employee.pk fingerprint.pk %}">Delete</a>{% endif %}
+                    </div>{% empty %}—{% endfor %}</td>
                     <td><div class="row-actions">
                                 {% if enrollment.role_import_by_id and enrollment.can_import %}<button type="button" class="btn btn-secondary btn-sm" data-policy="revoke">Revoke trust</button>{% endif %}
                                 {% if perms.attendance.change_deviceenrollment %}<a class="row-edit" href="{% url 'edit_enrollment' employee.pk enrollment.pk %}?return_to={{ employee_list_url|urlencode:'' }}">Edit PIN</a>{% endif %}

@@ -3,15 +3,21 @@ from urllib.parse import urlencode
 from uuid import UUID
 
 from django.contrib import admin, messages
+from django.contrib.auth import get_user_model
+from django.contrib.auth.admin import GroupAdmin, UserAdmin
+from django.contrib.auth.models import Group
 from django.core.exceptions import PermissionDenied
 from django.core.signing import BadSignature
-from django.db import transaction
+from django.db import DatabaseError, transaction
+from django.http import JsonResponse
+from django.middleware.csrf import get_token
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import path, reverse
 from django.utils.decorators import method_decorator
 from django.views.decorators.http import require_http_methods
 
 from .fingerprint_admin import GLOBAL_CONFIG_URL, GlobalFingerSlotAdmin
+from .deletion import affected_counts, delete_local_record
 from .fingerprint_slots import FINGERS, devices_with_slot_conflicts, global_slot_mapping, slot_mapping
 from .forms import DeviceAdminForm, FingerSlotForm
 from .organization import apply_preview, preview_token, review
@@ -23,13 +29,69 @@ from .models import (
 )
 # Register your models here.
 
-admin.site.register(APIUser)
-admin.site.register(LocalIP)
+class UnifiedDeleteMixin:
+    def get_actions(self, request):
+        actions = super().get_actions(request)
+        if "delete_selected" in actions:
+            actions["delete_selected"] = (type(self).delete_selected_local, "delete_selected", "Delete selected records")
+        return actions
+
+    def delete_selected_local(self, request, queryset):
+        if not self.has_delete_permission(request):
+            raise PermissionDenied
+        records = list(queryset)
+        try:
+            with transaction.atomic():
+                for record in records:
+                    delete_local_record(record)
+        except DatabaseError:
+            self.message_user(request, "Deletion failed. No records were changed.", messages.ERROR)
+            return
+        self.log_deletions(request, records)
+        self.message_user(request, f"{len(records)} record(s) deleted.", messages.SUCCESS)
+
+    def delete_view(self, request, object_id, extra_context=None):
+        obj = get_object_or_404(self.model, pk=object_id)
+        if not self.has_delete_permission(request, obj):
+            raise PermissionDenied
+        if request.method == "GET":
+            get_token(request)
+            return JsonResponse({"label": str(obj), "counts": affected_counts(obj)})
+        if request.method != "POST":
+            return JsonResponse({"error": "Method not allowed."}, status=405)
+        label = str(obj)
+        try:
+            delete_local_record(obj)
+        except DatabaseError:
+            return JsonResponse({"error": "Deletion failed. No records were changed."}, status=409)
+        self.log_deletions(request, [obj])
+        self.message_user(request, f"{label} was deleted.", messages.SUCCESS)
+        return redirect(f"admin:{self.model._meta.app_label}_{self.model._meta.model_name}_changelist")
+
+
+class UnifiedDeleteAdmin(UnifiedDeleteMixin, admin.ModelAdmin):
+    pass
+
+
+class UnifiedUserAdmin(UnifiedDeleteMixin, UserAdmin):
+    pass
+
+
+class UnifiedGroupAdmin(UnifiedDeleteMixin, GroupAdmin):
+    pass
+
+
+admin.site.unregister(get_user_model())
+admin.site.register(get_user_model(), UnifiedUserAdmin)
+admin.site.unregister(Group)
+admin.site.register(Group, UnifiedGroupAdmin)
+admin.site.register(APIUser, UnifiedDeleteAdmin)
+admin.site.register(LocalIP, UnifiedDeleteAdmin)
 admin.site.register(GlobalFingerSlotConfiguration, GlobalFingerSlotAdmin)
 
 
 @admin.register(FingerprintSync)
-class FingerprintSyncAdmin(admin.ModelAdmin):
+class FingerprintSyncAdmin(UnifiedDeleteAdmin):
     list_display = ("device", "enabled", "interval", "status", "last_success")
     list_editable = ("interval",)
     fields = ("device", "serial", "enabled", "interval", "status", "message", "last_success", "backup")
@@ -60,7 +122,7 @@ class FingerprintSyncAdmin(admin.ModelAdmin):
 
 
 @admin.register(RoleSyncSettings)
-class RoleSyncSettingsAdmin(admin.ModelAdmin):
+class RoleSyncSettingsAdmin(UnifiedDeleteAdmin):
     list_display = ("__str__", "enabled", "worker_status", "last_success")
     readonly_fields = ("last_success", "worker_status", "heartbeat")
     fieldsets = (
@@ -93,7 +155,7 @@ class RoleSyncSettingsAdmin(admin.ModelAdmin):
 
 
 @admin.register(TerminalOperator)
-class TerminalOperatorAdmin(admin.ModelAdmin):
+class TerminalOperatorAdmin(UnifiedDeleteAdmin):
     list_display = ("operator", "profile")
 
     def has_view_permission(self, request, obj=None):
@@ -111,7 +173,7 @@ class TerminalOperatorAdmin(admin.ModelAdmin):
 
 
 @admin.register(BranchAssignment)
-class BranchAssignmentAdmin(admin.ModelAdmin):
+class BranchAssignmentAdmin(UnifiedDeleteAdmin):
     list_display = ("employee", "device", "active", "excluded")
     search_fields = ("employee__first_name", "employee__last_name", "device__name", "=employee__employee_id")
     list_filter = ("excluded", "active", "device")
@@ -137,7 +199,7 @@ class BranchAssignmentAdmin(admin.ModelAdmin):
 
 
 @admin.register(Device)
-class DeviceAdmin(admin.ModelAdmin):
+class DeviceAdmin(UnifiedDeleteAdmin):
     change_form_template = "admin/attendance/device/change_form.html"
     form = DeviceAdminForm
     fields = (*DeviceAdminForm.Meta.fields, "confirm_slot_conflicts")
@@ -158,12 +220,6 @@ class DeviceAdmin(admin.ModelAdmin):
         if not change:
             return super().save_model(request, obj, form, change)
         obj.save(update_fields=set(form.changed_data) - {"confirm_slot_conflicts"})
-
-    def delete_view(self, request, object_id, extra_context=None):
-        device = get_object_or_404(Device, pk=object_id)
-        if not self.has_delete_permission(request, device):
-            raise PermissionDenied
-        return redirect("delete_device", pk=device.pk)
 
     def get_urls(self):
         return [
@@ -252,7 +308,7 @@ class DeviceAdmin(admin.ModelAdmin):
         })
 
 @admin.register(AutoFetchSchedule)
-class AutoFetchScheduleAdmin(admin.ModelAdmin):
+class AutoFetchScheduleAdmin(UnifiedDeleteAdmin):
     list_display = (
         "name",
         "last_status",
@@ -276,7 +332,7 @@ class AutoFetchScheduleAdmin(admin.ModelAdmin):
 
 
 @admin.register(AutoFetchLog)
-class AutoFetchLogAdmin(admin.ModelAdmin):
+class AutoFetchLogAdmin(UnifiedDeleteAdmin):
     list_display = (
         "schedule",
         "started_at",
@@ -311,7 +367,7 @@ class AutoFetchLogAdmin(admin.ModelAdmin):
 
 
 @admin.register(AutoFetchDeviceLog)
-class AutoFetchDeviceLogAdmin(admin.ModelAdmin):
+class AutoFetchDeviceLogAdmin(UnifiedDeleteAdmin):
     list_display = (
         "device_name_snapshot",
         "device_ip_snapshot",
@@ -354,7 +410,7 @@ class AutoFetchDeviceLogAdmin(admin.ModelAdmin):
 
 
 @admin.register(AutoFetchDeviceStatus)
-class AutoFetchDeviceStatusAdmin(admin.ModelAdmin):
+class AutoFetchDeviceStatusAdmin(UnifiedDeleteAdmin):
     list_display = (
         "device_name_snapshot",
         "device_ip_snapshot",

@@ -15,6 +15,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.cache import never_cache
+from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_http_methods
 from django.views.debug import SafeExceptionReporterFilter
 from django.views.decorators.debug import sensitive_post_parameters, sensitive_variables
@@ -30,7 +31,7 @@ from .forms import (
 from .models import Branch, Department, Device, DeviceEnrollment, Employee, FingerprintCapture, FingerprintTemplate
 from . import authentication_summary, roles
 from .role_access import scoped_employees
-from .branch_assignments import exclude_pair
+from .deletion import affected_counts, delete_local_record
 from .models import BranchAssignment
 from .role_sync import can_import, can_write, propagate, reconcile, set_import_policy, sync_role, synchronizing
 from .models import RoleSyncSettings
@@ -330,6 +331,8 @@ def departments(request):
     if request.user.has_perm("attendance.view_employee"):
         employees = Employee.objects.only("first_name", "last_name", "branch", "department")
         for employee in scoped_employees(request.user, employees).order_by("first_name", "last_name", "pk"):
+            if employee.department_id is None:
+                continue
             home = employee.branch_id if employee.branch_id in branch_ids else None
             members[home][employee.department_id].append(employee)
     groups = department_groups(branch_list, grouped, members, selected, selected_branch)
@@ -667,32 +670,8 @@ def edit_enrollment(request, pk, enrollment_pk):
                        employee_details_url(request, assignment.employee), instance=assignment, user=request.user)
 
 
-def deletion_dependencies(record):
-    if isinstance(record, Branch):
-        checks = ((Department.objects.filter(branch=record), "Departments use this branch."),
-                  (Employee.objects.filter(branch=record), "Employees use this branch."),
-                  (Device.objects.filter(branch=record), "Devices use this branch."))
-    elif isinstance(record, Department):
-        checks = ((record.children.all(), "This department has subdepartments."),
-                  (Employee.objects.filter(department=record), "Employees belong to this department."))
-    elif isinstance(record, Employee):
-        checks = ((record.reports.all(), "This employee manages other employees."),
-                  (record.headed_departments.all(), "This employee is a department head."),
-                  (record.alternate_headed_departments.all(), "This employee is an alternate department head."),
-                  (record.enrollments.all(), "This employee has device assignments. Review them first."))
-    elif isinstance(record, Device):
-        checks = ((DeviceEnrollment.all_objects.filter(device=record), "Employees are assigned to this device or it has enrollment history."),
-                  (record.outgoing_transfers.filter(started__isnull=False), "This device has outgoing employee transfers."),
-                  (record.incoming_transfers.filter(started__isnull=False), "This device has incoming employee transfers."),
-                  (record.auto_fetch_logs.all(), "This device has attendance fetch history."),
-                  (Device.objects.filter(pk=record.pk, auto_fetch_status__isnull=False), "This device has a saved fetch status."))
-    else:
-        checks = ((record.fingerprints.all(), "This assignment has saved fingerprints."),
-                  (record.captures.all(), "This assignment has fingerprint capture history."))
-    return [reason for related, reason in checks if related.exists()]
-
-
 @never_cache
+@ensure_csrf_cookie
 @login_required(login_url="/admin/login/")
 @require_http_methods(["GET", "POST"])
 def delete_record(request, pk, model, enrollment_pk=None):
@@ -706,43 +685,50 @@ def delete_record(request, pk, model, enrollment_pk=None):
     if model is DeviceEnrollment:
         record = get_object_or_404(records.select_related("device", "employee"), pk=enrollment_pk, employee_id=pk)
         label = f"{record.employee} · {record.device}"
-        cancel_url = success_url = employee_details_url(request, record.employee)
-        action = "Remove device assignment"
-        consequence = "This removes the local link and its terminal PIN. The employee and device records stay available."
+        success_url = employee_details_url(request, record.employee)
     else:
         record = get_object_or_404(records, pk=pk)
         label = str(record)
-        action = f"Delete {name}"
-        consequence = f"This permanently deletes the local {name} record."
         if model is Employee:
-            consequence += " Any local terminal profile for this employee is also removed."
-            cancel_url, success_url = employee_details_url(request, record), employee_list_url(request)
+            success_url = employee_list_url(request)
         elif model is Department:
-            cancel_url = tree_url(record)
             success_url = tree_url(record.parent_department) if record.parent_department_id else branch_tree_url(record.branch_id)
         else:
-            cancel_url = success_url = reverse("branches") if model is Branch else "/"
+            success_url = reverse("branches") if model is Branch else "/"
 
     employee = record.employee if model is DeviceEnrollment else record if model is Employee else None
     if employee and roles.role_for(employee) == roles.Role.SUPERVISOR and not request.user.has_perm("attendance.assign_supervisor"):
         raise PermissionDenied
-    blocked = deletion_dependencies(record)
-    if request.method == "POST":
-        try:
-            with transaction.atomic():
-                blocked = deletion_dependencies(record)
-                if not blocked:
-                    if model is DeviceEnrollment:
-                        exclude_pair(record.employee_id, record.device_id)
-                    record.delete()
-        except DatabaseError:
-            blocked = ["The record or its dependencies changed. Review the record and try again."]
-        if not blocked:
-            messages.success(request, f"{label} was removed from the local database.")
-            return redirect(success_url)
-    return render(request, "management/confirm_delete.html", {
-        "label": label, "action": action, "consequence": consequence, "blocked": blocked, "cancel_url": cancel_url,
-    }, status=409 if blocked and request.method == "POST" else 200)
+    if request.method == "GET":
+        return JsonResponse({"label": label, "counts": affected_counts(record)})
+    try:
+        delete_local_record(record)
+    except DatabaseError:
+        return JsonResponse({"error": "Deletion failed. No records were changed."}, status=409)
+    messages.success(request, f"{label} was deleted.")
+    return redirect(success_url)
+
+
+@never_cache
+@ensure_csrf_cookie
+@login_required(login_url="/admin/login/")
+@require_http_methods(["GET", "POST"])
+def delete_fingerprint_record(request, pk, fingerprint_pk):
+    if not request.user.has_perms(("attendance.view_employee", "attendance.view_fingerprinttemplate",
+                                   "attendance.delete_fingerprinttemplate")):
+        raise PermissionDenied
+    record = get_object_or_404(FingerprintTemplate.objects.select_related("enrollment__employee"),
+                               pk=fingerprint_pk, enrollment__employee_id=pk)
+    employee = record.enrollment.employee
+    label = f"{employee} · {record.finger_label}"
+    if request.method == "GET":
+        return JsonResponse({"label": label, "counts": {}})
+    try:
+        delete_local_record(record)
+    except DatabaseError:
+        return JsonResponse({"error": "Deletion failed. No records were changed."}, status=409)
+    messages.success(request, f"{label} was deleted locally.")
+    return redirect(employee_details_url(request, employee))
 
 
 @management_access("view_device", "view_employee", "view_deviceenrollment")

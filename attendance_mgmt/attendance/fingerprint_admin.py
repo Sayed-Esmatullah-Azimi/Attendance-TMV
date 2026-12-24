@@ -10,8 +10,8 @@ from django.urls import path, reverse
 from django.utils.decorators import method_decorator
 from django.views.decorators.http import require_http_methods
 
-from .fingerprint_slots import devices_with_slot_conflicts, global_slot_mapping, validate_slots
-from .forms import DeviceChoiceField, DeviceMultipleChoiceField, FingerSlotForm
+from .fingerprint_slots import FINGERS, devices_with_slot_conflicts, global_slot_mapping, validate_slots
+from .forms import DeviceChoiceField, FingerSlotForm
 from .models import Device, DeviceCompatibility
 from . import device_compatibility as hardware
 from .fingerprint_device import DeviceBusy
@@ -20,20 +20,13 @@ from .transfer_devices import Conflict
 
 
 GLOBAL_CONFIG_URL = "admin:attendance_globalfingerslotconfiguration_changelist"
-BULK_PREVIEW_SALT = "attendance.apply-global-finger-slots"
+APPROVED_SLOTS = {finger: slot for slot, finger in enumerate(FINGERS)}
 
 
 class LoadDeviceSlotsForm(forms.Form):
     source_device = DeviceChoiceField(
         label="Device with a verified mapping",
         queryset=Device.objects.exclude(finger_slot_map={}).select_related("branch").order_by("name", "pk"),
-    )
-
-
-class ApplyGlobalSlotsForm(forms.Form):
-    devices = DeviceMultipleChoiceField(
-        queryset=Device.objects.filter(use_global_finger_slots=False).select_related("branch").order_by("name", "pk"),
-        widget=forms.CheckboxSelectMultiple, label="Compatible devices",
     )
 
 
@@ -90,10 +83,7 @@ class GlobalFingerSlotAdmin(admin.ModelAdmin):
         form = FingerSlotForm(request.POST if action == "save" else None, initial=current.slots)
         source = LoadDeviceSlotsForm(request.POST if action == "load" else None)
         can_apply_bulk = request.user.has_perm("attendance.change_device")
-        bulk = ApplyGlobalSlotsForm(request.POST if action == "preview_bulk" else None) if can_apply_bulk else None
         preview_source = None
-        preview_devices = None
-        preview_token = ""
         conflicts = set()
         confirm_verified = request.POST.get("confirm_verified") == "on"
 
@@ -118,55 +108,47 @@ class GlobalFingerSlotAdmin(admin.ModelAdmin):
                 self.log_change(request, configuration, "Saved global finger slots.")
                 self.message_user(request, "Global finger-slot configuration saved.", messages.SUCCESS)
                 return redirect(GLOBAL_CONFIG_URL)
-        elif action in ("preview_bulk", "apply_bulk"):
+        elif action == "approve_all":
             if not can_apply_bulk:
                 raise PermissionDenied
-            if not current.slots:
-                self.message_user(request, "Save a verified global mapping before applying it to devices.", messages.ERROR)
-            elif action == "preview_bulk" and bulk.is_valid():
-                preview_devices = bulk.cleaned_data["devices"]
-                conflicts = devices_with_slot_conflicts(preview_devices, current.slots)
-                preview_token = signing.dumps({"ids": [device.pk for device in preview_devices], "slots": current.slots},
-                                             salt=BULK_PREVIEW_SALT)
-            elif action == "apply_bulk":
-                return self.apply_bulk(request)
+            return self.approve_all(request)
 
         inventory = []
         devices = Device.objects.select_related("branch").order_by("name", "pk") if (
             can_apply_bulk or request.user.has_perm("attendance.view_device")) else Device.objects.none()
         reports = DeviceCompatibility.objects.in_bulk(field_name="device_id")
+        known_conflicts = devices_with_slot_conflicts(devices, current.slots) if current.slots else set()
         for device in devices:
             mapping = current if device.use_global_finger_slots else validate_slots(device.finger_slot_map, "Custom")
             inventory.append(dict(device=device, mode=mapping.source, slots=len(mapping.slots),
                                   error=mapping.error, edit=can_apply_bulk,
+                                  approved=bool(device.use_global_finger_slots and device.global_mapping_approved_at
+                                                and device.global_mapping_approved_slots == current.slots),
+                                  conflict=device.pk in known_conflicts,
                                   **hardware.evaluate(device, mapping, reports)))
         return render(request, "admin/attendance/globalfingerslotconfiguration/configure.html", {
             "inventory": inventory, "global_count": sum(row["mode"] == "Global" for row in inventory),
+            "approved_count": sum(row["approved"] for row in inventory),
+            "known_conflicts": [row for row in inventory if row["conflict"]],
             **self.admin_site.each_context(request), "opts": self.model._meta,
             "title": "Global Finger-slot Configuration", "form": form, "source_form": source,
-            "bulk_form": bulk, "preview_source": preview_source, "preview_devices": preview_devices,
-            "preview_token": preview_token, "conflicts": conflicts, "confirm_verified": confirm_verified,
+            "can_approve_all": can_apply_bulk, "preview_source": preview_source,
+            "conflicts": conflicts, "confirm_verified": confirm_verified,
             "configured": len(current.slots), "return_url": reverse("admin:index"),
         })
 
     @transaction.atomic
-    def apply_bulk(self, request):
-        try:
-            preview = signing.loads(request.POST.get("preview_token", ""), salt=BULK_PREVIEW_SALT, max_age=3600)
-        except signing.BadSignature:
-            self.message_user(request, "Preview the affected devices again before applying changes.", messages.ERROR)
+    def approve_all(self, request):
+        if request.POST.get("confirmed") != "yes":
+            self.message_user(request, "Confirm the global mapping approval first.", messages.ERROR)
             return redirect(GLOBAL_CONFIG_URL)
-        current = global_slot_mapping()
-        devices = Device.objects.filter(pk__in=preview["ids"], use_global_finger_slots=False)
-        if preview["slots"] != current.slots or devices.count() != len(preview["ids"]):
-            self.message_user(request, "The mapping or selected devices changed. Review a new preview.", messages.ERROR)
-        elif request.POST.get("confirm_bulk") != "on":
-            self.message_user(request, "Confirm device compatibility before applying the global mapping.", messages.ERROR)
-        elif devices_with_slot_conflicts(devices, current.slots) and request.POST.get("confirm_conflicts") != "on":
-            self.message_user(request, "Preview and acknowledge the fingerprint slot conflicts before applying.", messages.ERROR)
-        else:
-            count = devices.update(use_global_finger_slots=True)
-            configuration = self.model.objects.get(pk=1)
-            self.log_change(request, configuration, f"Applied global finger slots to {count} device(s).")
-            self.message_user(request, f"Global configuration applied to {count} device(s).", messages.SUCCESS)
+        devices = Device.objects.select_for_update().all()
+        conflicts = devices_with_slot_conflicts(devices, APPROVED_SLOTS)
+        configuration, _ = self.model.objects.update_or_create(pk=1, defaults={"slots": APPROVED_SLOTS})
+        count = devices.update(use_global_finger_slots=True, global_mapping_approved_at=timezone.now(),
+                               global_mapping_approved_by=request.user, global_mapping_approved_slots=APPROVED_SLOTS)
+        self.log_change(request, configuration, f"Admin approved global finger slots for {count} device(s); "
+                        f"{len(conflicts)} known mapping conflict(s).")
+        self.message_user(request, f"Admin Approved: {count} device(s). "
+                          f"{len(conflicts)} known mapping conflict(s) are listed separately.", messages.SUCCESS)
         return redirect(GLOBAL_CONFIG_URL)

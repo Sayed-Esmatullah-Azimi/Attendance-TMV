@@ -18,22 +18,31 @@
         {% include "admin/attendance/finger_slot_fields.html" %}
         <p class="slot-status" data-slot-count aria-live="polite"></p>
         <label class="slot-confirm"><input type="checkbox" name="confirm_verified"{% if confirm_verified %} checked{% endif %}> I verified these slot numbers are compatible with devices that use the global configuration.</label>
-        {% if conflicts and not preview_token %}
+        {% if conflicts %}
             <p class="slot-warning">The proposed mapping conflicts with saved fingerprints on {{ conflicts|length }} device(s). Their original slots are preserved.</p>
             <label class="slot-confirm"><input type="checkbox" name="confirm_conflicts"> I acknowledge the fingerprint slot conflicts.</label>
         {% endif %}
         <div class="submit-row"><button class="button default" name="action" value="save">Save Changes</button><a href="{{ return_url }}">Cancel</a></div>
     </form>
 
+    {% if can_approve_all %}
+    <form method="post" data-approve-global>
+        {% csrf_token %}
+        <input type="hidden" name="action" value="approve_all">
+        <input type="hidden" name="confirmed" value="yes">
+        <button type="submit" class="button default">Approve Global Mapping for All Devices</button>
+    </form>
+    {% endif %}
+
     <section class="slot-inventory">
         <h2>Registered devices ({{ inventory|length }})</h2>
-        <p>{{ global_count }} using Global. Checks read hardware metadata only. The SDK cannot identify which finger belongs to each slot.</p>
-        {% if bulk_form %}<button type="button" class="button" data-check-all>Check All Devices</button>
+        <p>{{ global_count }} using Global. {{ approved_count }} Admin Approved. Hardware verification is shown separately. Checks read hardware metadata only. The SDK cannot identify which finger belongs to each slot.</p>
+        {% if can_approve_all %}<button type="button" class="button" data-check-all>Check All Devices</button>
         <span role="status" data-check-progress></span>{% endif %}
         <div class="slot-table">
         <table>
             <thead><tr><th>Device name</th><th>IP address</th><th>Branch</th><th>Configuration mode</th>
-                <th>Configured slots</th><th>Compatibility status</th><th>Actions</th></tr></thead>
+                <th>Configured slots</th><th>Admin approval</th><th>Hardware compatibility</th><th>Actions</th></tr></thead>
             <tbody>
             {% for row in inventory %}
                 <tr>
@@ -43,6 +52,7 @@
                     <td>{{ row.slots }}/10
                         {% if not row.slots %}<span class="slot-badge">Not Configured</span>{% endif %}
                         {% if row.error %}{{ row.error }}{% endif %}</td>
+                    <td>{% if row.approved %}<span class="slot-badge slot-global">Admin Approved</span>{% else %}<span class="slot-badge">Pending</span>{% endif %}</td>
                     <td><span class="slot-badge">{{ row.status }}</span>
                         {% if row.report %}
                         <details class="hardware-details">
@@ -76,35 +86,16 @@
                         {% if not row.device.use_global_finger_slots %} · <a href="{% url 'admin:attendance_device_finger_slots' row.device.pk %}">Edit slots</a>{% endif %}
                         {% else %}Read only{% endif %}</td>
                 </tr>
-            {% empty %}<tr><td colspan="7">No registered devices.</td></tr>{% endfor %}
+            {% empty %}<tr><td colspan="8">No registered devices.</td></tr>{% endfor %}
             </tbody>
         </table>
         </div>
     </section>
-    {% if bulk_form and global_count < inventory|length %}
-        <details class="slot-details"{% if preview_token or bulk_form.errors %} open{% endif %}>
-            <summary>Switch custom devices to Global</summary>
-            {% if preview_token %}
-                <form method="post">
-                    {% csrf_token %}
-                    <input type="hidden" name="preview_token" value="{{ preview_token }}">
-                    <p>These devices will switch to Global mode. Their saved custom mappings will remain available.</p>
-                    <ul>{% for device in preview_devices %}<li>{{ device.assignment_label }} · {{ device.ip }}{% if device.pk in conflicts %} · <strong>Conflicts with saved fingerprint slots</strong>{% endif %}</li>{% endfor %}</ul>
-                    <label class="slot-confirm"><input type="checkbox" name="confirm_bulk" required> I verified compatibility for these devices.</label>
-                    {% if conflicts %}<label class="slot-confirm"><input type="checkbox" name="confirm_conflicts" required> I acknowledge the fingerprint slot conflicts. Existing fingerprints keep their slots.</label>{% endif %}
-                    <button class="button default" name="action" value="apply_bulk">Apply Global Configuration</button>
-                    <a href="{% url 'admin:attendance_globalfingerslotconfiguration_changelist' %}">Cancel preview</a>
-                </form>
-            {% else %}
-                <form method="post">
-                    {% csrf_token %}
-                    <p>Devices already in Global mode inherit saved changes automatically.</p>
-                    {{ bulk_form.devices.errors }}{{ bulk_form.devices }}
-                    <button class="button" name="action" value="preview_bulk">Preview Selected Devices</button>
-                </form>
-            {% endif %}
-        </details>
-    {% endif %}
+    <section class="slot-details">
+        <h2>Known mapping conflicts ({{ known_conflicts|length }})</h2>
+        {% if known_conflicts %}<ul>{% for row in known_conflicts %}<li>{{ row.device.assignment_label }}: saved fingerprint slots differ from the Global mapping. Existing fingerprints retain their slots.</li>{% endfor %}</ul>
+        {% else %}<p>No known conflicts with saved fingerprints.</p>{% endif %}
+    </section>
 
     <details class="slot-details">
         <summary>Help</summary>

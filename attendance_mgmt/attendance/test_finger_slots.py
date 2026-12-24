@@ -98,30 +98,29 @@ class FingerSlotConfigurationTests(TestCase):
         employee = Employee.objects.create(first_name="Existing")
         enrollment = DeviceEnrollment.objects.create(device=self.verified, employee=employee, user_id="951", uid=19)
         template = FingerprintTemplate.objects.create(
-            enrollment=enrollment, finger="left_thumb", slot=0, captured_at=timezone.now(), ciphertext=b"saved ciphertext",
+            enrollment=enrollment, finger="left_thumb", slot=2, captured_at=timezone.now(), ciphertext=b"saved ciphertext",
         )
-        self.save_global({"left_thumb": 2})
+        self.save_global({"left_thumb": 3})
         edit = reverse("admin:attendance_device_change", args=[self.verified.pk])
         self.assertContains(self.client.post(edit, {
             "name": self.verified.name, "ip": self.verified.ip, "password": "0",
             "use_global_finger_slots": "on", "remote_enrollment_enabled": "on",
         }), "The selected mode conflicts with saved fingerprint slots")
-        preview = self.client.post(self.url, {"action": "preview_bulk", "devices": [self.verified.pk]})
-        self.assertContains(preview, "Conflicts with saved fingerprint slots")
-        self.assertContains(preview, self.verified.name)
-        apply = {"action": "apply_bulk", "preview_token": preview.context["preview_token"], "confirm_bulk": "on"}
-        self.client.post(self.url, apply)
+        self.assertContains(self.client.get(self.url), "Known mapping conflicts (1)")
+        self.client.post(self.url, {"action": "approve_all"})
         self.verified.refresh_from_db()
         self.assertFalse(self.verified.use_global_finger_slots)
-        self.client.post(self.url, {**apply, "confirm_conflicts": "on"})
+        self.client.post(self.url, {"action": "approve_all", "confirmed": "yes"})
         self.verified.refresh_from_db()
         self.assertTrue(self.verified.use_global_finger_slots)
+        self.assertIsNotNone(self.verified.global_mapping_approved_at)
+        self.assertContains(self.client.get(self.url), "Known mapping conflicts (1)")
         self.assertEqual(len(self.verified.finger_slot_map), 10)
         self.assertContains(self.save_global({"left_thumb": 3}), "Review the fingerprint slot conflicts")
         self.assertRedirects(self.save_global({"left_thumb": 3}, confirm_conflicts="on"), self.url)
         template.refresh_from_db()
         enrollment.refresh_from_db()
-        self.assertEqual((template.finger, template.slot, bytes(template.ciphertext)), ("left_thumb", 0, b"saved ciphertext"))
+        self.assertEqual((template.finger, template.slot, bytes(template.ciphertext)), ("left_thumb", 2, b"saved ciphertext"))
         self.assertEqual((enrollment.user_id, enrollment.uid), ("951", 19))
 
     def test_staff_without_global_permission_cannot_modify_configuration(self):
@@ -133,7 +132,7 @@ class FingerSlotConfigurationTests(TestCase):
         self.assertNotContains(self.client.get(reverse("admin:index")), self.url)
         self.assertFalse(GlobalFingerSlotConfiguration.objects.exists())
         user.user_permissions.set([Permission.objects.get(codename="change_globalfingerslotconfiguration")])
-        self.assertEqual(self.client.post(self.url, {"action": "preview_bulk", "devices": self.verified.pk}).status_code, 403)
+        self.assertEqual(self.client.post(self.url, {"action": "approve_all", "confirmed": "yes"}).status_code, 403)
 
     def test_legacy_import_previews_valid_entries_and_preserves_existing_maps(self):
         data = {str(self.inheriting.pk): {"left_thumb": 0}, str(self.verified.pk): {"left_thumb": 2}}

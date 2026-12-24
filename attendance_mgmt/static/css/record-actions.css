@@ -41,13 +41,28 @@ html[data-theme="dark"] {
 }
 
 .app-shell a.row-danger,
-#content a.inline-deletelink {
+#content a:is(.deletelink, .inline-deletelink) {
     color: var(--delete-link);
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+    text-decoration: none;
+    padding: 0;
+}
+
+.app-shell a.row-danger::before,
+#content a:is(.deletelink, .inline-deletelink)::before {
+    content: "🗑";
+    display: inline-block;
+    font-size: .85em;
+    margin-inline-end: .35em;
 }
 
 .app-shell a.row-danger:is(:hover, :focus-visible),
-#content a.inline-deletelink:is(:hover, :focus-visible) {
+#content a:is(.deletelink, .inline-deletelink):is(:hover, :focus-visible) {
     color: var(--delete-hover);
+    background: transparent;
+    text-decoration: none;
 }
 
 .app-shell a.btn.row-edit,

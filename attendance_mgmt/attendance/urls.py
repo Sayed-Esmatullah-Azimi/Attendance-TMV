@@ -52,6 +52,8 @@ urlpatterns = [
          management_views.edit_enrollment, name="edit_enrollment"),
     path("employees/<int:pk>/terminals/<int:enrollment_pk>/remove/", management_views.delete_record,
          {"model": DeviceEnrollment}, name="remove_enrollment"),
+    path("employees/<int:pk>/fingerprints/<int:fingerprint_pk>/delete/",
+         management_views.delete_fingerprint_record, name="delete_fingerprint_record"),
     path("fingerprints/devices/", fingerprint_views.fingerprint_devices, name="fingerprint_devices"),
     path("fingerprints/devices/<int:device_pk>/connection/", fingerprint_views.fingerprint_connection,
          name="fingerprint_connection"),

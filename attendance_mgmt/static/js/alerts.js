@@ -64,9 +64,27 @@
         return result.isConfirmed;
     }
 
-    function confirmDelete(name, consequence, label = "Delete") {
-        return ask({title: "Confirm deletion", message: [name, consequence].filter(Boolean).join("\n\n"),
-            label, destructive: true});
+    function confirmDelete(name, counts = {}) {
+        const content = document.createElement("div");
+        const warning = document.createElement("p");
+        warning.textContent = "This action cannot be undone.";
+        content.append(warning);
+        if (name) {
+            const selected = document.createElement("p");
+            selected.textContent = name;
+            content.append(selected);
+        }
+        const entries = Object.entries(counts).filter(([, count]) => count > 0);
+        if (entries.length) {
+            const list = document.createElement("ul");
+            for (const [label, count] of entries) {
+                const item = document.createElement("li");
+                item.textContent = `${count} ${label}`;
+                list.append(item);
+            }
+            content.append(list);
+        }
+        return ask({title: "Are you sure?", message: content, label: "Yes, Delete", destructive: true});
     }
 
     function confirmTransfer(job) {
@@ -160,8 +178,39 @@
     };
 
     document.querySelectorAll("form[data-confirm-delete]").forEach(form => {
-        guardForm(form, button => confirmDelete(form.dataset.confirmDelete, form.dataset.consequence,
-            button?.textContent.trim() || "Delete"));
+        guardForm(form, () => confirmDelete(form.dataset.confirmDelete));
+    });
+
+    function csrfCookie() {
+        const part = document.cookie.split("; ").find(item => item.startsWith("csrftoken="));
+        return part ? decodeURIComponent(part.slice("csrftoken=".length)) : "";
+    }
+    let deleting = false;
+    document.addEventListener("click", async event => {
+        const link = event.target.closest("a.row-danger[href], a.deletelink[href]");
+        if (!link || !/\/(delete|remove)\/?(?:\?|$)/.test(link.pathname)) return;
+        event.preventDefault();
+        if (deleting) return;
+        deleting = true;
+        try {
+            const preview = await fetch(link.href, {credentials: "same-origin", headers: {Accept: "application/json"}});
+            if (!preview.ok) throw new Error("Could not load deletion details.");
+            const details = await preview.json();
+            if (!await confirmDelete(details.label, details.counts)) return;
+            const result = await fetch(link.href, {
+                method: "POST", credentials: "same-origin", redirect: "follow",
+                headers: {"X-CSRFToken": csrfCookie(), Accept: "application/json"}
+            });
+            if (!result.ok) {
+                const body = await result.json().catch(() => ({}));
+                throw new Error(body.error || "Deletion failed.");
+            }
+            location.assign(result.url);
+        } catch (error) {
+            toast("error", error.message || "Deletion failed.");
+        } finally {
+            deleting = false;
+        }
     });
 
     const submitted = new Set();

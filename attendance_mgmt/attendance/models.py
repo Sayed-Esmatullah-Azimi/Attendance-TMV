@@ -18,10 +18,16 @@ class Device(models.Model):
     name = models.CharField(max_length=255)
     ip = models.GenericIPAddressField()
     password = models.CharField(max_length=255)
-    branch = models.ForeignKey("Branch", on_delete=models.PROTECT, null=True, blank=True,
+    branch = models.ForeignKey("Branch", on_delete=models.SET_NULL, null=True, blank=True,
                                related_name="devices")
     finger_slot_map = models.JSONField(default=dict, blank=True, editable=False)
     use_global_finger_slots = models.BooleanField(default=True, verbose_name="Use Global Finger-slot Configuration")
+    global_mapping_approved_at = models.DateTimeField(null=True, blank=True, editable=False)
+    global_mapping_approved_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="approved_device_finger_mappings", editable=False,
+    )
+    global_mapping_approved_slots = models.JSONField(default=dict, blank=True, editable=False)
     remote_enrollment_enabled = models.BooleanField(
         default=True,
         verbose_name="Enable Remote Fingerprint Enrollment",
@@ -157,7 +163,7 @@ class AutoFetchLog(models.Model):
     STATUS_SKIPPED = AutoFetchSchedule.STATUS_SKIPPED
     STATUS_RUNNING = AutoFetchSchedule.STATUS_RUNNING
 
-    schedule = models.ForeignKey(AutoFetchSchedule, on_delete=models.CASCADE, related_name="logs")
+    schedule = models.ForeignKey(AutoFetchSchedule, on_delete=models.SET_NULL, null=True, related_name="logs")
     started_at = models.DateTimeField()
     finished_at = models.DateTimeField(null=True, blank=True)
     status = models.CharField(max_length=20, choices=AutoFetchSchedule.STATUS_CHOICES)
@@ -207,7 +213,7 @@ class AutoFetchDeviceLog(models.Model):
     ]
 
     run_log = models.ForeignKey(AutoFetchLog, on_delete=models.CASCADE, related_name="device_logs")
-    schedule = models.ForeignKey(AutoFetchSchedule, on_delete=models.CASCADE, related_name="device_logs")
+    schedule = models.ForeignKey(AutoFetchSchedule, on_delete=models.SET_NULL, null=True, related_name="device_logs")
     device = models.ForeignKey(Device, on_delete=models.SET_NULL, null=True, blank=True, related_name="auto_fetch_logs")
     device_name_snapshot = models.CharField(max_length=255)
     device_ip_snapshot = models.GenericIPAddressField()
@@ -351,21 +357,21 @@ class Department(models.Model):
     department_id = models.BigAutoField(primary_key=True)
     department_name = models.CharField(max_length=255)
     department_name_tr = models.CharField(max_length=255, null=True, blank=True)
-    branch = models.ForeignKey(Branch, db_column="branch_id", on_delete=models.PROTECT,
+    branch = models.ForeignKey(Branch, db_column="branch_id", on_delete=models.SET_NULL,
                                db_constraint=False, null=True, blank=True)
     type = models.CharField(max_length=255, null=True, blank=True)
     created_at = models.DateTimeField(null=True, blank=True, editable=False)
     updated_at = models.DateTimeField(null=True, blank=True, editable=False)
     department_head = models.ForeignKey(
-        "Employee", db_column="department_head", on_delete=models.PROTECT,
+        "Employee", db_column="department_head", on_delete=models.SET_NULL,
         db_constraint=False, null=True, blank=True, related_name="headed_departments",
     )
     alternative_department_head = models.ForeignKey(
-        "Employee", db_column="alternative_department_head", on_delete=models.PROTECT,
+        "Employee", db_column="alternative_department_head", on_delete=models.SET_NULL,
         db_constraint=False, null=True, blank=True, related_name="alternate_headed_departments",
     )
     parent_department = models.ForeignKey(
-        "self", db_column="parent_department", on_delete=models.PROTECT,
+        "self", db_column="parent_department", on_delete=models.SET_NULL,
         db_constraint=False, null=True, blank=True, related_name="children",
     )
 
@@ -405,11 +411,11 @@ class Employee(models.Model):
     employment_status = models.CharField(max_length=18, choices=cms_choices(
         "Active", "Hiring in Progress", "Terminated", "On Leave", "Resigned",
     ), null=True, blank=True)
-    department = models.ForeignKey(Department, db_column="department_id", on_delete=models.PROTECT,
+    department = models.ForeignKey(Department, db_column="department_id", on_delete=models.SET_NULL,
                                    db_constraint=False, null=True, blank=True)
     job_id = models.PositiveBigIntegerField(null=True, blank=True, db_index=True)
     position = models.CharField(max_length=255, null=True, blank=True)
-    manager = models.ForeignKey("self", db_column="manager_id", on_delete=models.PROTECT,
+    manager = models.ForeignKey("self", db_column="manager_id", on_delete=models.SET_NULL,
                                 db_constraint=False, null=True, blank=True, related_name="reports")
     phone_number = models.CharField(max_length=50, null=True, blank=True)
     email = models.CharField(max_length=50, null=True, blank=True, db_collation="nocase")
@@ -436,7 +442,7 @@ class Employee(models.Model):
     terminated_date = models.DateField(null=True, blank=True)
     cover_letter = models.TextField(null=True, blank=True)
     is_foreign_employee = models.BooleanField(default=False, db_default=False)
-    branch = models.ForeignKey(Branch, db_column="branch_id", on_delete=models.PROTECT,
+    branch = models.ForeignKey(Branch, db_column="branch_id", on_delete=models.SET_NULL,
                                db_constraint=False, null=True, blank=True)
     created_at = models.DateTimeField(null=True, blank=True, editable=False)
     updated_at = models.DateTimeField(null=True, blank=True, editable=False)
@@ -497,7 +503,7 @@ class TerminalProvisioning(models.Model):
 
 class TerminalOperator(models.Model):
     operator = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
-    profile = models.OneToOneField(TerminalProfile, on_delete=models.PROTECT)
+    profile = models.OneToOneField(TerminalProfile, on_delete=models.CASCADE)
 
     def __str__(self):
         return f"{self.operator} · {self.profile.employee}"
@@ -529,7 +535,7 @@ class DeviceEnrollment(models.Model):
     active = models.BooleanField(default=True, editable=False)
     objects = ActiveEnrollments()
     all_objects = models.Manager()
-    device = models.ForeignKey(Device, on_delete=models.PROTECT, related_name="enrollments")
+    device = models.ForeignKey(Device, on_delete=models.CASCADE, related_name="enrollments")
     employee = models.ForeignKey(Employee, on_delete=models.CASCADE, related_name="enrollments")
     user_id = models.CharField("terminal User ID / PIN", max_length=64, null=True, blank=True)
     uid = models.PositiveBigIntegerField("internal device UID", null=True, blank=True)
@@ -602,7 +608,7 @@ class FingerprintCapture(models.Model):
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     enrollment = models.ForeignKey(DeviceEnrollment, on_delete=models.CASCADE, related_name="captures")
-    operator = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    operator = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
     pin = models.CharField(max_length=64)
     created_at = models.DateTimeField(auto_now_add=True)
     state = models.CharField(max_length=16, choices=State.choices, default=State.READY)
@@ -666,7 +672,7 @@ class DeviceCompatibility(models.Model):
 
 
 class FingerprintTemplate(models.Model):
-    enrollment = models.ForeignKey(DeviceEnrollment, on_delete=models.PROTECT, related_name="fingerprints")
+    enrollment = models.ForeignKey(DeviceEnrollment, on_delete=models.CASCADE, related_name="fingerprints")
     slot = models.PositiveSmallIntegerField()
     finger = models.CharField(max_length=24)
     captured_at = models.DateTimeField()
@@ -697,7 +703,7 @@ class FingerprintTemplate(models.Model):
 
 class TerminalArchive(models.Model):
     """Last downloaded terminal profile. Credentials are sealed against the enrollment and manifest."""
-    enrollment = models.OneToOneField(DeviceEnrollment, on_delete=models.PROTECT, related_name="archive")
+    enrollment = models.OneToOneField(DeviceEnrollment, on_delete=models.CASCADE, related_name="archive")
     serial = models.CharField(max_length=128)
     algorithm = models.PositiveIntegerField(null=True)
     manifest = models.JSONField(default=dict)
@@ -712,8 +718,8 @@ class TerminalArchive(models.Model):
 class EmployeeExchange(models.Model):
     """Durable, operator-owned download or local copy with per-registration checkpoints."""
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    operator = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
-    source = models.ForeignKey(Device, null=True, on_delete=models.PROTECT)
+    operator = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
+    source = models.ForeignKey(Device, null=True, on_delete=models.SET_NULL)
     created = models.DateTimeField(auto_now_add=True)
     updated = models.DateTimeField(auto_now=True)
     state = models.CharField(max_length=24, default="Scanning")
@@ -749,16 +755,23 @@ class ExchangeEntry(models.Model):
 
 
 def protect_transfer_history(collector, field, transfers, using):
+    """Retained for historical migrations; current transfer links use SET_NULL."""
     if transfers.filter(started__isnull=False).exists():
         models.PROTECT(collector, field, transfers, using)
     models.CASCADE(collector, field, transfers, using)
 
 
+def detach_transfer_history(collector, field, transfers, using):
+    """Discard unstarted previews and retain completed transfer evidence."""
+    models.CASCADE(collector, field, transfers.filter(started__isnull=True), using)
+    models.SET_NULL(collector, field, transfers.filter(started__isnull=False), using)
+
+
 class EmployeeTransfer(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    source = models.ForeignKey(Device, on_delete=protect_transfer_history, related_name="outgoing_transfers")
-    destination = models.ForeignKey(Device, on_delete=protect_transfer_history, related_name="incoming_transfers")
-    operator = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=protect_transfer_history)
+    source = models.ForeignKey(Device, null=True, on_delete=detach_transfer_history, related_name="outgoing_transfers")
+    destination = models.ForeignKey(Device, null=True, on_delete=detach_transfer_history, related_name="incoming_transfers")
+    operator = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
     operation = models.CharField(max_length=4, choices=[("copy", "Copy"), ("move", "Move")])
     identities = models.CharField(max_length=64)
     status = models.CharField(max_length=32, default="Preview")

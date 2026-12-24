@@ -13,14 +13,6 @@
         return changed && alerts.ask({title: "Change device branch?", label: "Save changes",
             message: "Existing employees and attendance stay linked. Check access for the new branch."});
     });
-    document.querySelectorAll("body.delete-confirmation #content form").forEach(form => {
-        if (!form.querySelector("input[name=post][value=yes]")) return;
-        alerts.guardForm(form, () => alerts.confirmDelete(
-            document.querySelector("#content > p")?.textContent.trim() || "Delete the selected records?",
-            "This action cannot be undone."
-        ));
-    });
-
     const form = document.getElementById("changelist-form");
     if (!form || !form.querySelector("tr input.action-select")) return;
     let edited = false;
@@ -44,6 +36,10 @@
         if (actionOptions(button)) event.stopPropagation();
     }, true);
     alerts.guardForm(form, button => {
+        if (form.querySelector("[name=action]")?.value === "delete_selected" && button?.name === "index") {
+            const count = form.querySelectorAll("tr input.action-select:checked").length;
+            return alerts.confirmDelete(`${count} selected record(s)`);
+        }
         const options = actionOptions(button);
         return options && alerts.ask(options);
     });

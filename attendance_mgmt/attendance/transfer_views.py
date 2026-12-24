@@ -1,6 +1,7 @@
 import json
 
 from django.core.exceptions import PermissionDenied
+from django.db.models import Q
 from django.core.paginator import Paginator
 from django.db import transaction
 from django.http import Http404, JsonResponse
@@ -38,7 +39,10 @@ def validate_devices(user, *devices):
 
 def read_job(user, pk):
     job = get_object_or_404(EmployeeTransfer.objects.select_related("source", "destination", "operator"), pk=pk)
-    validate_devices(user, job.source, job.destination)
+    if job.source_id and job.destination_id:
+        validate_devices(user, job.source, job.destination)
+    elif not user.has_perm("attendance.view_transfer_history"):
+        raise PermissionDenied
     if user.pk != job.operator_id and not user.has_perm("attendance.view_transfer_history"):
         raise PermissionDenied
     return job
@@ -61,7 +65,11 @@ def workspace(request):
     jobs = EmployeeTransfer.objects.filter(source_id__in=allowed, destination_id__in=allowed)
     history = None
     if request.user.has_perm("attendance.view_transfer_history"):
-        history = Paginator(jobs.exclude(started=None).select_related(
+        history_jobs = EmployeeTransfer.objects.filter(
+            Q(source_id__in=allowed) | Q(source__isnull=True),
+            Q(destination_id__in=allowed) | Q(destination__isnull=True),
+        )
+        history = Paginator(history_jobs.exclude(started=None).select_related(
             "source", "destination", "operator",
         ).prefetch_related("items").order_by("-started"), 20).get_page(request.GET.get("page"))
         for job in history:
@@ -84,9 +92,11 @@ def result(job, user):
     current = next((item.pk for item in items if item.status not in service.FINAL), None)
     return JsonResponse(dict(
         id=str(job.pk), url=reverse("transfer_details", args=[job.pk]), operation=job.operation,
-        source=str(job.source), destination=str(job.destination), status=job.status,
+        source=str(job.source) if job.source_id else "Deleted device",
+        destination=str(job.destination) if job.destination_id else "Deleted device", status=job.status,
         counts=service.summary(items), current=current, owner=job.operator_id == user.pk,
-        retry=user.has_perm("attendance.retry_transfers") and service.check_access(user, job.operation),
+        retry=bool(job.source_id and job.destination_id and user.has_perm("attendance.retry_transfers")
+                   and service.check_access(user, job.operation)),
         items=[dict(id=item.pk, employee=item.employee_id, name=item.name, pin=item.pin,
                     status=item.status, message=item.message) for item in items],
     ))
@@ -94,6 +104,8 @@ def result(job, user):
 
 def advance(job, user, data):
     action = data["action"]
+    if not job.source_id or not job.destination_id:
+        raise Conflict("A device was deleted. Transfer history is read-only.")
     if not service.check_access(user, job.operation) or job.operator_id != user.pk:
         raise PermissionDenied
     with locked(job.source, job.destination):

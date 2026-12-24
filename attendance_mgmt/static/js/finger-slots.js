@@ -9,6 +9,21 @@ for (const form of document.querySelectorAll("[data-finger-slot-editor]")) {
     updateCount();
 }
 
+const approvalForm = document.querySelector("[data-approve-global]");
+approvalForm?.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (typeof Swal === "undefined") return;
+    const result = await Swal.fire({
+        title: "Approve Global Mapping for All Devices?",
+        text: "Left hand slots 0–4 and right hand slots 5–9 will apply to every registered device. Physical verification results remain separate. Existing fingerprints and known conflicts are preserved.",
+        icon: "warning",
+        showCancelButton: true,
+        confirmButtonText: "Approve all devices",
+        confirmButtonColor: "#187443"
+    });
+    if (result.isConfirmed) approvalForm.submit();
+});
+
 const globalMode = document.getElementById("id_use_global_finger_slots");
 const preview = document.querySelector("[data-device-slot-preview]");
 if (globalMode && preview) {

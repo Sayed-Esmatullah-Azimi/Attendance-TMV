@@ -116,3 +116,31 @@ class CompatibilityTests(TestCase):
         self.assertNotContains(self.client.get(self.admin_url), "Check All Devices")
         self.assertEqual(self.client.post(self.url, {"action": "check"}).status_code, 403)
         self.adapter.assert_not_called()
+
+    def test_approve_all_preserves_hardware_evidence_and_new_device_default(self):
+        hardware.scan(self.first)
+        self.observe()
+        before = DeviceCompatibility.objects.get(device=self.first)
+        original_observation = before.observation.copy()
+        self.second.use_global_finger_slots = False
+        self.second.finger_slot_map = {"left_thumb": 9}
+        self.second.save(update_fields=["use_global_finger_slots", "finger_slot_map"])
+
+        self.assertEqual(self.client.post(self.admin_url, {"action": "approve_all"}).status_code, 302)
+        self.assertEqual(Device.objects.filter(global_mapping_approved_at__isnull=False).count(), 0)
+        response = self.client.post(self.admin_url, {"action": "approve_all", "confirmed": "yes"}, follow=True)
+        self.assertContains(response, "Admin Approved")
+        self.assertEqual(Device.objects.filter(use_global_finger_slots=True,
+                                               global_mapping_approved_at__isnull=False).count(), 2)
+        self.assertEqual(self.config.__class__.objects.get(pk=1).slots,
+                         {name: index for index, name in enumerate(FINGERS)})
+        self.second.refresh_from_db()
+        self.assertEqual(self.second.finger_slot_map, {"left_thumb": 9})
+        self.assertEqual(self.second.global_mapping_approved_slots, self.config.slots)
+        self.assertEqual(DeviceCompatibility.objects.get(device=self.first).observation, original_observation)
+        self.assertEqual(self.evaluate(self.first)["status"], "Verified")
+        self.assertEqual(self.evaluate(self.second)["status"], hardware.REQUIRED)
+        newcomer = Device.objects.create(name="New", ip="192.0.2.3", password="0")
+        self.assertTrue(newcomer.use_global_finger_slots)
+        self.assertIsNone(newcomer.global_mapping_approved_at)
+        self.assertEqual(slot_mapping(newcomer).slots, self.config.slots)

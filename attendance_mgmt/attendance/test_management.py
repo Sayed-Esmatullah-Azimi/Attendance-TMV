@@ -298,27 +298,31 @@ class ManagementPageTests(TestCase):
         secure_client.post(url, {"csrfmiddlewaretoken": secure_client.cookies["csrftoken"].value})
         self.assertFalse(Employee.objects.filter(pk=employee.pk).exists())
 
-    def test_delete_rechecks_dependencies_and_preserves_capture_history(self):
+    def test_deletion_resolves_dependencies_without_confirmation_page(self):
         branch = Branch.objects.create(branch_name="Protected branch", type="school")
         department = Department.objects.create(department_name="Protected department", branch=branch)
         employee = Employee.objects.create(first_name="Protected employee", branch=branch, department=department)
         assignment = DeviceEnrollment.objects.create(employee=employee, device=self.device, user_id="345")
         self.client.force_login(self.admin)
         assignment_url = reverse("remove_enrollment", args=[employee.pk, assignment.pk])
-        self.assertContains(self.client.get(assignment_url), "Remove device assignment")
+        self.assertContains(self.client.get(assignment_url), "Protected employee")
         capture = FingerprintCapture.objects.create(enrollment=assignment, operator=self.admin, pin="345")
-        for url, reason in (
-            (assignment_url, "fingerprint capture history"),
-            (reverse("delete_branch", args=[branch.pk]), "Departments use this branch"),
-            (reverse("delete_department", args=[department.pk]), "Employees belong to this department"),
-            (reverse("delete_employee", args=[employee.pk]), "This employee has device assignments"),
-            (reverse("delete_device", args=[self.device.pk]), "Employees are assigned to this device"),
-        ):
-            with self.subTest(url=url):
-                self.assertContains(self.client.post(url), reason, status_code=409)
-        self.assertTrue(FingerprintCapture.objects.filter(pk=capture.pk).exists())
-        self.assertRedirects(self.client.get(reverse("admin:attendance_device_delete", args=[self.device.pk])),
-                             reverse("delete_device", args=[self.device.pk]))
+        self.assertRedirects(self.client.post(assignment_url), reverse("employee_details", args=[employee.pk]))
+        self.assertFalse(FingerprintCapture.objects.filter(pk=capture.pk).exists())
+        self.assertTrue(Employee.objects.filter(pk=employee.pk).exists())
+        child = Department.objects.create(department_name="Child", branch=branch, parent_department=department)
+        self.assertEqual(self.client.post(reverse("delete_department", args=[department.pk])).status_code, 302)
+        child.refresh_from_db()
+        employee.refresh_from_db()
+        self.assertIsNone(child.parent_department_id)
+        self.assertIsNone(employee.department_id)
+        self.assertEqual(self.client.post(reverse("delete_branch", args=[branch.pk])).status_code, 302)
+        employee.refresh_from_db()
+        child.refresh_from_db()
+        self.assertIsNone(employee.branch_id)
+        self.assertIsNone(child.branch_id)
+        self.assertEqual(self.client.get(reverse("admin:attendance_device_delete", args=[self.device.pk])).json()["label"],
+                         self.device.name)
 
     def test_remove_assignment_keeps_employee_and_device(self):
         employee = Employee.objects.create(first_name="Kept employee")
