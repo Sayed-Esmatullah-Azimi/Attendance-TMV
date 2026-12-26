@@ -1,4 +1,6 @@
 import json
+import os
+from collections import Counter
 from unittest.mock import patch
 
 from django.urls import reverse
@@ -6,10 +8,11 @@ from zk.finger import Finger
 from zk.user import User
 
 from . import download_picker, exchange_service
-from .exchange_archive import decrypt, unpack
+from .download_credentials import identity as credential_identity
+from .exchange_archive import context as archive_context, decrypt, unpack
 from .fingerprint_service import template_key
-from .models import (Department, DeviceEnrollment, Employee, EmployeeExchange, FingerprintTemplate,
-                     TerminalArchive, TerminalProfile)
+from .models import (CMSImportBaseline, Department, DeviceEnrollment, Employee, EmployeeExchange,
+                     FingerprintTemplate, TerminalArchive, TerminalProfile)
 from .test_transfer import TerminalCase
 
 
@@ -23,14 +26,18 @@ class DownloadPickerTests(TerminalCase):
         self.first.people[92] = User(92, "New Person", 6, "private", "2", "00441", 777092)
         self.first.slots[92, 0] = b"synthetic-new"
 
-    def employees(self):
-        result = self.client.post(self.url, {"action":"employees"})
+    def employees(self, department=None):
+        data = {"action": "employees"}
+        if department is not None:
+            data.update(branch=department.branch_id, department=department.pk)
+        result = self.client.post(self.url, data)
         self.assertEqual(result.status_code, 200, result.content)
         data = result.json()
+        self.roster_info = data["info"]
         self.ticket = data["ticket"]
         nonce = download_picker.validate(self.ticket, self.operator, self.source)["nonce"]
         self.addCleanup(download_picker.release, nonce)
-        self.assertEqual(data["employees"], [["181", "Test 81"], ["00441", "New Person"]])
+        self.assertEqual(data["employees"], [[user.user_id, user.name] for user in self.first.people.values()])
         return nonce
 
     def submit(self, indices, status=200, **overrides):
@@ -39,6 +46,176 @@ class DownloadPickerTests(TerminalCase):
         response = self.client.post(self.url, {**params, **overrides})
         self.assertEqual(response.status_code, status, response.content)
         return response.json()
+
+    def add_scoped_existing(self):
+        person = Employee.objects.create(employee_id=1900, first_name="CMS Existing", last_name="Person",
+                                         branch=self.target.branch, department=self.department,
+                                         position="Kept position")
+        self.first.people[93] = User(93, "Different device name", 0, "pass1900", "2", "1900", 777093)
+        self.first.slots[93, 0] = b"existing-thumb"
+        return person
+
+    def test_all_mode_downloads_existing_and_new_but_skips_conflicts(self):
+        existing = self.add_scoped_existing()
+        self.employees(self.department)
+        self.assertEqual([row["group"] for row in self.roster_info], ["review", "new", "existing"])
+        result = self.submit([0], scope="all", review=1)
+        self.assertEqual((result["total"], result["created"], result["failed"]), (2, 1, 0), result)
+        self.assertEqual(result["unresolved"], 1, result)
+        self.assertTrue(any("local registration requiring review" in row["reason"]
+                            for row in result["exceptions"]), result)
+        self.assertEqual(DeviceEnrollment.objects.get(employee=existing).user_id, "1900")
+        self.assertEqual(existing.department_id, self.department.pk)
+        self.assertEqual(EmployeeExchange.objects.get().entries.count(), 2)
+
+    def test_new_mode_ignores_existing_and_review_rows(self):
+        existing = self.add_scoped_existing()
+        self.employees(self.department)
+        result = self.submit([0, 2], scope="new")
+        self.assertEqual((result["total"], result["created"], result["failed"]), (1, 1, 0), result)
+        self.assertFalse(DeviceEnrollment.objects.filter(employee=existing).exists())
+
+    def test_selected_mode_accepts_existing_and_new_rows(self):
+        existing = self.add_scoped_existing()
+        self.employees(self.department)
+        result = self.submit([1, 2], scope="selected")
+        self.assertEqual((result["total"], result["created"], result["failed"]), (2, 1, 0), result)
+        self.assertEqual((result["cards_saved"], result["password_backups"]), (2, 2), result)
+        self.assertEqual(DeviceEnrollment.objects.get(employee=existing).user_id, "1900")
+
+    def test_314_user_roster_all_mode_processes_277_existing_and_one_new(self):
+        existing = [Employee(employee_id=10000 + index, first_name=f"CMS Person {index}",
+                             last_name="Kept", branch=self.target.branch, department=self.department)
+                    for index in range(277)]
+        outside = Department.objects.create(branch=self.target.branch, department_name="Outside hierarchy")
+        outsiders = [Employee(employee_id=50000 + index, first_name=f"Outside {index}",
+                             last_name="Kept", branch=self.target.branch, department=outside)
+                     for index in range(35)]
+        Employee.objects.bulk_create(existing + outsiders)
+        CMSImportBaseline.objects.bulk_create([
+            CMSImportBaseline(table="employees", record_id=person.pk, field_digests={}) for person in existing
+        ])
+        for index in range(277):
+            uid = 1000 + index
+            self.first.people[uid] = User(uid, f"Different device name {index}", 0, "", "", str(10000 + index), 0)
+        for index in range(35):
+            uid = 2000 + index
+            self.first.people[uid] = User(uid, f"Outside {index}", 0, "", "", str(50000 + index), 0)
+        self.employees(self.department)
+        self.assertEqual(Counter(row["group"] for row in self.roster_info),
+                         {"existing": 277, "new": 1, "review": 36})
+        result = self.submit([0], scope="all", include_fingers="0")
+        self.assertEqual([result[key] for key in ("total", "created", "updated", "failed", "outside",
+                                                   "excluded_outside", "unresolved")],
+                         [278, 1, 277, 0, 0, 35, 1], result)
+        self.assertEqual(DeviceEnrollment.objects.filter(device=self.source, employee_id__in=[
+            person.pk for person in existing]).count(), 277)
+
+    def test_nearly_full_all_mode_reads_templates_in_bulk_without_saving_review_users(self):
+        existing = [Employee(employee_id=10000 + index, first_name=f"CMS {index}",
+                             branch=self.target.branch, department=self.department) for index in range(17)]
+        outside_department = Department.objects.create(branch=self.target.branch, department_name="Outside")
+        outsider = Employee(employee_id=50000, first_name="Outside", branch=self.target.branch,
+                            department=outside_department)
+        Employee.objects.bulk_create([*existing, outsider])
+        for index in range(17):
+            uid = 1000 + index
+            self.first.people[uid] = User(uid, f"Device {index}", 0, "", "", str(10000 + index), 0)
+            self.first.slots[uid, 0] = f"thumb-{index}".encode()
+        self.first.people[2000] = User(2000, "Outside", 0, "", "", "50000", 0)
+        self.first.slots[2000, 0] = b"excluded-thumb"
+        self.employees(self.department)
+        self.assertEqual(Counter(row["group"] for row in self.roster_info),
+                         {"existing": 17, "new": 1, "review": 2})
+        with patch.object(self.first, "get_templates", wraps=self.first.get_templates) as bulk, \
+             patch.object(self.first, "get_user_template", side_effect=AssertionError, create=True) as single:
+            result = self.submit([0], scope="all")
+        self.assertEqual((bulk.call_count, single.call_count), (2, 0))
+        self.assertEqual((result["total"], result["fingerprints"], result["failed"]), (18, 18, 0), result)
+        self.assertEqual(FingerprintTemplate.objects.count(), 18)
+        self.assertFalse(FingerprintTemplate.objects.filter(enrollment__employee=outsider).exists())
+        self.assertFalse(FingerprintTemplate.objects.filter(enrollment__uid=81).exists())
+
+    def test_verified_legacy_owner_rebinds_to_cms_employee_with_credential_archive(self):
+        old_link = DeviceEnrollment.objects.get(device=self.source, uid=81)
+        old = old_link.employee
+        old.first_name, old.last_name = "Sayed Wazir", "Hashimi"
+        old.save(update_fields=["first_name", "last_name"])
+        user = self.first.people[81]
+        user.name = "Sayed Wazir Hashimi"
+        old_link.verified_pin, old_link.verified_uid, old_link.verified_name = user.user_id, user.uid, user.name
+        old_link.save(update_fields=["verified_pin", "verified_uid", "verified_name"])
+        cms = Employee.objects.create(employee_id=181, first_name="Sayed Wazir", last_name="CMS",
+                                      branch=self.target.branch, department=self.department, position="Director")
+        CMSImportBaseline.objects.create(table="employees", record_id=cms.pk, field_digests={})
+        cipher = template_key()[0]
+        manifest = dict(credential_version=1, identity=credential_identity(old_link),
+                        complete=False, slots={})
+        nonce = os.urandom(12)
+        payload = [user.name, user.privilege, user.password, user.group_id, user.card]
+        TerminalArchive.objects.create(enrollment=old_link, serial="source", algorithm=None, manifest=manifest,
+            sealed=nonce + cipher.encrypt(nonce, json.dumps(payload).encode(),
+                                           archive_context(old_link, "source", None, manifest)))
+        self.employees(self.department)
+        self.assertEqual(self.roster_info[0]["group"], "existing")
+        def read(uid, slot):
+            raw = self.first.slots.get((uid, slot))
+            return Finger(uid, slot, 1, raw) if raw else None
+        with patch.object(self.first, "get_user_template", side_effect=read, create=True):
+            result = self.submit([0], review=1)
+        self.assertEqual((result["total"], result["created"], result["failed"]), (1, 0, 0), result)
+        old_link.refresh_from_db()
+        cms.refresh_from_db()
+        self.assertEqual((old_link.employee_id, cms.department_id, cms.position),
+                         (cms.pk, self.department.pk, "Director"))
+        self.assertEqual(str(cms), "Sayed Wazir CMS")
+        self.assertEqual(unpack(TerminalArchive.objects.get(enrollment=old_link), cipher).password, user.password)
+        self.assertFalse(DeviceEnrollment.objects.filter(employee=old).exists())
+        self.assertEqual(old_link.fingerprints.count(), 2, result)
+        before = Employee.objects.count()
+        self.employees(self.department)
+        with patch.object(self.first, "get_user_template", side_effect=read, create=True):
+            repeat = self.submit([0])
+        self.assertEqual((repeat["created"], Employee.objects.count()), (0, before), repeat)
+        self.assertEqual(DeviceEnrollment.objects.get(device=self.source, user_id="181").employee_id, cms.pk)
+
+    def test_verified_mismatch_with_conflicting_name_remains_unresolved(self):
+        old_link = DeviceEnrollment.objects.get(device=self.source, uid=81)
+        user = self.first.people[81]
+        old_link.verified_pin, old_link.verified_uid, old_link.verified_name = user.user_id, user.uid, user.name
+        old_link.save(update_fields=["verified_pin", "verified_uid", "verified_name"])
+        cms = Employee.objects.create(employee_id=181, first_name="Completely Different", last_name="Person",
+                                      branch=self.target.branch, department=self.department)
+        CMSImportBaseline.objects.create(table="employees", record_id=cms.pk, field_digests={})
+        self.employees(self.department)
+        self.assertEqual(self.roster_info[0]["group"], "review")
+        result = self.submit([0], review=1)
+        self.assertEqual((result["failed"], result["created"]), (1, 0), result)
+        old_link.refresh_from_db()
+        self.assertNotEqual(old_link.employee_id, cms.pk)
+
+    def test_corrupt_legacy_archive_rolls_back_rebinding(self):
+        old_link = DeviceEnrollment.objects.get(device=self.source, uid=81)
+        old = old_link.employee
+        old.first_name, old.last_name = "Sayed Wazir", "Hashimi"
+        old.save(update_fields=["first_name", "last_name"])
+        user = self.first.people[81]
+        user.name = "Sayed Wazir Hashimi"
+        old_link.verified_pin, old_link.verified_uid, old_link.verified_name = user.user_id, user.uid, user.name
+        old_link.save(update_fields=["verified_pin", "verified_uid", "verified_name"])
+        cms = Employee.objects.create(employee_id=181, first_name="Sayed Wazir", last_name="CMS",
+                                      branch=self.target.branch, department=self.department)
+        CMSImportBaseline.objects.create(table="employees", record_id=cms.pk, field_digests={})
+        manifest = dict(credential_version=1, identity=credential_identity(old_link), complete=False, slots={})
+        TerminalArchive.objects.create(enrollment=old_link, serial="source", algorithm=None,
+                                       manifest=manifest, sealed=b"corrupt archive")
+        self.employees(self.department)
+        self.assertEqual(self.roster_info[0]["group"], "existing")
+        result = self.submit([0], review=1)
+        self.assertEqual((result["failed"], result["created"]), (1, 0), result)
+        old_link.refresh_from_db()
+        self.assertEqual(old_link.employee_id, old.pk)
+        self.assertEqual(TerminalArchive.objects.get(enrollment=old_link).sealed, b"corrupt archive")
 
     def test_one_connection_selection_and_encryption(self):
         def read(uid, slot):
@@ -73,6 +250,143 @@ class DownloadPickerTests(TerminalCase):
         self.assertNotIn(b"synthetic", bytes(fp.ciphertext))
         self.assertEqual(decrypt(fp, template_key()[0]), b"synthetic-new")
         self.assertFalse(self.first.registrations or self.first.removals or self.first.uploads)
+
+    def test_exact_cms_id_in_parent_and_deep_descendant_preserves_cms_fields(self):
+        root = self.department
+        deepest = root
+        for depth in range(9):
+            deepest = Department.objects.create(branch=root.branch, parent_department=deepest,
+                                                department_name=f"Nested {depth}")
+        nested_person = Employee.objects.create(employee_id=1911, first_name="Sayed Esmatullah",
+            last_name="AZIMI", branch=root.branch, department=deepest,
+            position="Software engineer", email="cms@example.test", father_name="CMS father")
+        self.first.people[93] = User(93, "Different device name", 6, "secret", "2", "1911", 777093)
+        self.first.slots[93, 0] = b"nested thumb"
+        self.first.slots[93, 1] = b"nested index"
+        self.department = root
+        self.employees(root)
+        self.assertEqual(self.roster_info[2]["group"], "existing")
+        def read(uid, slot):
+            raw = self.first.slots.get((uid, slot))
+            return Finger(uid, slot, 1, raw) if raw else None
+        with patch.object(self.first, "get_user_template", side_effect=read, create=True):
+            response = self.submit([2], review=1)
+        self.assertEqual((response["created"], response["outside"], response["failed"]), (0, 0, 0), response)
+        self.assertEqual(response["fingerprints"], 2, response)
+        self.assertEqual((response["cards_saved"], response["password_backups"]), (1, 1))
+        nested_person.refresh_from_db()
+        self.assertEqual((nested_person.first_name, nested_person.last_name, nested_person.department_id,
+                          nested_person.position, nested_person.email, nested_person.father_name),
+                         ("Sayed Esmatullah", "AZIMI", deepest.pk, "Software engineer",
+                          "cms@example.test", "CMS father"))
+        link = DeviceEnrollment.objects.get(device=self.source, employee=nested_person)
+        self.assertEqual((link.user_id, link.uid, link.verified_name),
+                         ("1911", 93, "Different device name"))
+        self.assertEqual(link.fingerprints.count(), 2)
+        saved = unpack(link.archive, template_key()[0])
+        self.assertEqual((saved.card, saved.password, saved.privilege), (777093, "secret", 6))
+        before = Employee.objects.count()
+        self.employees(root)
+        with patch.object(self.first, "get_user_template", side_effect=read, create=True):
+            repeat = self.submit([2])
+        self.assertEqual((repeat["created"], repeat["fingerprints"], Employee.objects.count()), (0, 0, before))
+        self.first.people[93].password = ""
+        self.first.people[93].card = 0
+        self.employees(root)
+        with patch.object(self.first, "get_user_template", side_effect=read, create=True):
+            self.submit([2])
+        link.refresh_from_db()
+        preserved = unpack(link.archive, template_key()[0])
+        self.assertEqual((preserved.card, preserved.password), (777093, "secret"))
+
+    def test_exact_cms_id_in_selected_parent_matches_without_name_check(self):
+        person = Employee.objects.create(employee_id=1900, first_name="CMS Parent", last_name="Name",
+                                         branch=self.target.branch, department=self.department, position="Director")
+        self.first.people[94] = User(94, "Different terminal name", 0, "", "", "1900", 0)
+        self.employees(self.department)
+        self.assertEqual(self.roster_info[2]["group"], "existing")
+        result = self.submit([2])
+        self.assertEqual((result["created"], result["outside"], result["failed"]), (0, 0, 0), result)
+        person.refresh_from_db()
+        self.assertEqual((person.first_name, person.last_name, person.department_id, person.position),
+                         ("CMS Parent", "Name", self.department.pk, "Director"))
+        self.assertEqual(DeviceEnrollment.objects.get(employee=person).user_id, "1900")
+
+    def test_exact_existing_id_accepts_missing_device_name_without_changing_cms_name(self):
+        person = Employee.objects.create(employee_id=1900, first_name="CMS Name", last_name="Kept",
+                                         branch=self.target.branch, department=self.department)
+        self.first.people[94] = User(94, "", 0, "", "", "1900", 0)
+        self.employees(self.department)
+        self.assertEqual(self.roster_info[2]["group"], "existing")
+        result = self.submit([2])
+        self.assertEqual((result["created"], result["failed"]), (0, 0), result)
+        person.refresh_from_db()
+        self.assertEqual(str(person), "CMS Name Kept")
+
+    def test_exact_id_outside_hierarchy_is_reported_without_relocation(self):
+        outsider = Employee.objects.create(employee_id=441, first_name="CMS Outside",
+            branch=self.target.branch, department=Department.objects.create(
+                branch=self.target.branch, department_name="Other tree"))
+        self.first.people[92].user_id = "441"
+        self.employees(self.department)
+        self.assertEqual(self.roster_info[1]["group"], "review")
+        result = self.submit([1])
+        self.assertEqual((result["outside"], result["created"], result["failed"]), (1, 0, 0), result)
+        outsider.refresh_from_db()
+        self.assertEqual(outsider.department.department_name, "Other tree")
+        self.assertFalse(DeviceEnrollment.objects.filter(employee=outsider).exists())
+
+    def test_scoped_roster_cannot_be_reused_for_another_destination(self):
+        other = Department.objects.create(branch=self.target.branch, department_name="Changed destination")
+        self.employees(self.department)
+        result = self.submit([1], status=400, department=other.pk)
+        self.assertIn("Destination changed", result["error"])
+        self.assertFalse(Employee.objects.filter(first_name="New Person").exists())
+
+    def test_verified_link_to_different_employee_id_is_not_reused(self):
+        original = DeviceEnrollment.objects.get(device=self.source, uid=81).employee
+        original.branch, original.department = self.target.branch, self.department
+        original.save(update_fields=["branch", "department"])
+        cms = Employee.objects.create(employee_id=181, first_name="CMS 181",
+                                      branch=self.target.branch, department=self.department)
+        self.employees(self.department)
+        self.assertEqual(self.roster_info[0]["group"], "review")
+        result = self.submit([0])
+        self.assertEqual((result["created"], result["failed"]), (0, 1), result)
+        self.assertFalse(DeviceEnrollment.objects.filter(employee=cms).exists())
+
+    def test_leading_zero_pin_does_not_match_numeric_employee_id(self):
+        existing = Employee.objects.create(employee_id=441, first_name="CMS 441",
+                                           branch=self.target.branch, department=self.department)
+        self.employees(self.department)
+        result = self.submit([1])
+        self.assertEqual((result["created"], result["outside"], result["failed"]), (0, 0, 1), result)
+        self.assertTrue(Employee.objects.filter(pk=existing.pk).exists())
+        self.assertFalse(DeviceEnrollment.objects.filter(employee=existing).exists())
+
+    def test_scoped_new_employee_keeps_exact_zero_prefixed_device_pin(self):
+        lookalike = Employee.objects.create(first_name="New Person", branch=self.target.branch,
+                                            department=self.department)
+        uid_lookalike = Employee.objects.create(employee_id=92, first_name="Internal UID lookalike",
+                                                branch=self.target.branch, department=self.department)
+        before = Employee.objects.count()
+        self.employees(self.department)
+        def read(uid, slot):
+            raw = self.first.slots.get((uid, slot))
+            return Finger(uid, slot, 1, raw) if raw else None
+        with patch.object(self.first, "get_user_template", side_effect=read, create=True):
+            result = self.submit([1])
+        self.assertEqual((result["created"], result["fingerprints"], result["failed"]), (1, 1, 0), result)
+        self.assertEqual(Employee.objects.count(), before + 1)
+        person = DeviceEnrollment.objects.get(device=self.source, user_id="00441").employee
+        self.assertNotEqual(person.pk, lookalike.pk)
+        self.assertNotEqual(person.pk, uid_lookalike.pk)
+        self.assertEqual(person.department_id, self.department.pk)
+        self.assertEqual(DeviceEnrollment.objects.get(employee=person).user_id, "00441")
+        self.employees(self.department)
+        with patch.object(self.first, "get_user_template", side_effect=read, create=True):
+            repeat = self.submit([1])
+        self.assertEqual((repeat["created"], Employee.objects.count()), (0, before + 1))
 
     def test_all_repeat_and_unchanged_assignments(self):
         with patch.object(self.first, "get_templates", wraps=self.first.get_templates) as read:

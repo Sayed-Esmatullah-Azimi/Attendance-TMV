@@ -3,13 +3,14 @@
 {% block style %}
 {% if user.is_superuser and user.is_staff %}
 <link rel="stylesheet" href="{% static 'css/download-employees.css' %}?v=6">
-<script defer src="{% static 'js/download-progress.js' %}?v=9"></script>
-<script defer src="{% static 'js/download-employees.js' %}?v=6"></script>
+<script defer src="{% static 'js/download-progress.js' %}?v=10"></script>
+<script defer src="{% static 'js/download-employees.js' %}?v=7"></script>
 {% endif %}
 {% if user.is_superuser and user.is_staff %}
 <link rel="stylesheet" href="{% static 'css/device-restart.css' %}?v=2">
-<script defer src="{% static 'js/device-restart.js' %}?v=2"></script>
+<script defer src="{% static 'js/device-restart.js' %}?v=5"></script>
 {% endif %}
+<link rel="stylesheet" href="{% static 'css/devices.css' %}?v=4">
 {% endblock %}
 
 {% block content %}
@@ -27,7 +28,7 @@
     </div>
 
     {% if device_list %}
-        <div class="toolbar">
+        <div class="toolbar device-toolbar">
             {% csrf_token %}
             <div class="form-field">
                 <label for="all_start_date">Start Date</label>
@@ -37,83 +38,81 @@
                 <label for="all_end_date">End Date</label>
                 <input type="date" name="end_date" id="all_end_date" max="{{ today|date:'Y-m-d' }}" required>
             </div>
-            <div class="toolbar-actions">
+            <div class="toolbar-actions device-global-actions">
                 <button class="btn btn-secondary" id="all-connect" type="button">Check all connections</button>
-                <button id="fetch-all" type="button" class="btn-success">Fetch attendance for all devices</button>
+                <button id="fetch-all" type="button" class="btn-success"{% if not connected_count %} disabled{% endif %}>Fetch attendance for all devices</button>
             </div>
-            <div class="summary-group" aria-live="polite">
-                <span><strong id="connected-devices-count">0</strong> connected · <strong id="successful-fetch-count">0</strong> fetched this session</span>
+            <div class="summary-group device-summary" aria-live="polite">
+                <span><strong id="connected-devices-count">{{ connected_count }}</strong> connected · <strong id="successful-fetch-count">0</strong> fetched this session</span>
                 <span id="all-connect-summary" class="summary"></span>
                 <span id="fetch-all-summary" class="summary"></span>
             </div>
         </div>
 
-        <div class="section-card">
+        <div class="section-card device-directory">
         <div class="table-wrap" data-restart-directory role="region" aria-label="Device directory" tabindex="0">
-            <table>
+            <table class="devices-table">
                 <thead>
                 <tr>
-                    <th class="th">Name</th>
-                    <th class="th">Assigned employees</th>
+                    <th scope="col">No.</th>
+                    <th scope="col">Device Name</th>
+                    <th scope="col">Branch</th>
+                    <th scope="col">IP Address</th>
+                    <th scope="col">Port</th>
                     <th class="th">Connection</th>
-                    <th class="th">Attendance</th>
+                    <th class="th">Status</th>
                     <th class="th">Actions</th>
                 </tr>
                 </thead>
                 <tbody>
                 {% for device in device_list %}
-                    {% ifchanged device.branch_id %}
-                        <tr><th colspan="5" class="th" scope="rowgroup">
-                            {% if device.branch %}{{ device.branch }}{% else %}<strong>⚠ Branch not assigned</strong>{% endif %}
-                        </th></tr>
-                    {% endifchanged %}
-                    <tr data-device-row data-device-id="{{ device.id }}" data-device-name="{{ device.name }}">
-                        <td><strong>{{ device.name }}</strong> <small>#{{ device.pk }}</small>
-                            <details><summary>Details</summary>
-                                <span>{{ device.ip }}</span>
-
-                            </details>
-                        </td>
-                        <td>{% if perms.attendance.view_employee and perms.attendance.view_deviceenrollment %}{{ device.employee_count }}{% else %}—{% endif %}
-                            {% if user.is_staff and perms.attendance.change_device %}
-                                <a href="{% url 'admin:attendance_device_change' device.pk %}#id_branch">{% if device.branch %}Change branch{% else %}Assign branch{% endif %}</a>
-                            {% endif %}
-                        </td>
-                        <td class="status-cell">
-                            <span class="device-status" data-connect-status>
+                    <tr data-device-row data-device-id="{{ device.id }}" data-device-name="{{ device.name }}" data-connection-state="{{ device.connection_state }}" data-fetch-state="{{ device.fetch_state }}" data-fetch-message="{{ device.fetch_message }}" data-fetch-status-url="{% url 'device_fetch_status' device.pk %}">
+                        <td data-label="No."><span class="device-number">{{ forloop.counter }}</span></td>
+                        <td data-label="Device Name" class="device-name"><strong>{{ device.name }}</strong></td>
+                        <td data-label="Branch">{% if device.branch %}{{ device.branch.branch_name }}{% else %}<span class="device-muted">Unassigned</span>{% endif %}</td>
+                        <td data-label="IP Address" class="device-address">{{ device.ip }}</td>
+                        <td data-label="Port" class="device-address">{{ device_port }}</td>
+                        <td data-label="Connection" class="status-cell">
+                            <span class="device-status{% if device.connection_state == 'connected' %} success{% elif device.connection_state == 'disconnected' %} disconnected{% elif device.connection_state == 'failed' %} failed{% endif %}" data-connect-status aria-live="polite"{% if device.connection_message %} title="{{ device.connection_message }}"{% endif %}>
                                 <span class="status-dot"></span>
-                                <span data-connect-status-text>Disconnected</span>
+                                <span data-connect-status-text>{{ device.connection_state|capfirst }}</span>
                             </span>
                         </td>
-                        <td class="status-cell">
-                            <span class="device-status" data-status>
-                                <span class="status-dot"></span>
-                                <span data-status-text>Waiting</span>
+                        <td data-label="Status" class="status-cell">
+                            <span class="device-status{% if device.status_state == 'ready' or device.status_state == 'completed' %} success{% elif device.status_state == 'fetching' %} processing{% elif device.status_state == 'failed' or device.status_state == 'offline' %} failed{% endif %}" data-status aria-live="polite"{% if device.fetch_message %} title="{{ device.fetch_message }}"{% endif %}>
+                                {% if device.status_state == 'fetching' %}<span class="status-spinner"></span>{% else %}<span class="status-dot"></span>{% endif %}
+                                <span data-status-text>{% if device.status_state == 'not_fetched' %}Not Fetched{% else %}{{ device.status_state|capfirst }}{% endif %}</span>
                             </span>
                         </td>
-                        <td>
+                        <td data-label="Actions" class="device-action-cell">
                             <div class="action-group">
-                                <a href="{% url 'device_details' device.pk %}" class="btn btn-sm">Fetch Attendance</a>
+                                <button type="button" class="btn btn-secondary btn-sm" data-again-connect{% if device.connection_state == 'connected' %} hidden{% endif %}>{% if device.connection_state == 'waiting' %}Connect{% elif device.connection_state == 'failed' %}Retry{% else %}Reconnect{% endif %}</button>
+                                <button type="button" class="btn btn-sm" data-fetch-device{% if device.connection_state != 'connected' or device.fetch_state == 'fetching' %} disabled{% endif %}>Fetch Attendance</button>
+                                {% if perms.attendance.view_device and perms.attendance.view_employee and perms.attendance.view_deviceenrollment or user.is_superuser and user.is_staff or user.is_staff and perms.attendance.change_device or user.is_staff and perms.attendance.view_device and perms.attendance.delete_device %}
+                                <details class="device-actions-menu">
+                                    <summary class="btn btn-secondary btn-sm" aria-label="More device actions" title="More device actions"><span aria-hidden="true">⋮</span></summary>
+                                    <div class="device-actions-list">
                                 {% if perms.attendance.view_device and perms.attendance.view_employee and perms.attendance.view_deviceenrollment %}
-                                    <a href="{% url 'device_employees' device.pk %}" class="btn btn-secondary btn-sm">Assigned Employees</a>
+                                    <a href="{% url 'device_employees' device.pk %}">Assigned Employees</a>
                                 {% endif %}
-                                <button type="button" class="btn btn-secondary btn-sm" data-again-connect>Connect</button>
-                                {% if user.is_superuser and user.is_staff %}<a class="btn btn-secondary btn-sm" data-download-employees aria-haspopup="dialog" href="{% url 'download_employees' device.pk %}">Download Employees</a>{% endif %}
+                                {% if user.is_superuser and user.is_staff %}<a data-download-employees aria-haspopup="dialog" href="{% url 'download_employees' device.pk %}">Download Employees</a>{% endif %}
                                 {% if user.is_superuser and user.is_staff %}
                                 <button type="button" class="btn btn-sm device-restart" data-restart="{% url 'device_restart' device.pk %}"
                                         data-address="{{ device.ip }}" title="Restart Device" aria-label="Restart Device" aria-haspopup="dialog">
-                                    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8m0-5v5h5"/></svg>
+                                    Restart Device
                                 </button>
+                                {% endif %}
+                                {% if user.is_staff and perms.attendance.change_device %}
+                                    <a href="{% url 'admin:attendance_device_change' device.pk %}">Edit Device</a>
+                                {% endif %}
+                                {% if user.is_staff and perms.attendance.view_device and perms.attendance.delete_device %}<a class="row-danger" href="{% url 'delete_device' device.pk %}">Delete Device</a>{% endif %}
+                                    </div>
+                                </details>
+                                {% endif %}
+                                {% if user.is_superuser and user.is_staff %}
                                 <button type="button" class="btn btn-secondary btn-sm" data-restart-retry hidden>Retry Connection</button>
                                 <small data-restart-warning role="status" hidden></small>
                                 {% endif %}
-                                <div class="row-actions">
-                                {% if user.is_staff and perms.attendance.change_device %}
-                                    <a class="row-edit" href="{% url 'admin:attendance_device_change' device.pk %}">Edit device</a>
-                                {% endif %}
-                                {% if user.is_staff and perms.attendance.view_device and perms.attendance.delete_device %}<a class="row-danger" href="{% url 'delete_device' device.pk %}">Delete device</a>{% endif %}
-                                </div>
-                                <button type="button" class="again-fetch btn-sm" data-again-fetch>Retry fetch</button>
                             </div>
                         </td>
                     </tr>
@@ -138,53 +137,68 @@
         const apiPassword = "{{ api_user.password|default:''|escapejs }}";
         let allConnectRunning = false;
         let fetchAllRunning = false;
+        let activeFetchCount = 0;
+        let sessionFetchCount = 0;
 
         function setConnectionStatus(row, state, message) {
             const status = row.querySelector("[data-connect-status]");
             const againConnect = row.querySelector("[data-again-connect]");
-
+            row.dataset.connectionState = state;
             status.className = "device-status";
-            status.title = "";
-            againConnect.disabled = state === "checking" || allConnectRunning;
-            againConnect.textContent = state === "waiting" ? "Connect" : state === "checking" ? "Connecting…" : "Reconnect";
-
+            status.title = message || "";
+            againConnect.hidden = state === "connected";
+            againConnect.disabled = state === "checking" || allConnectRunning || fetchAllRunning || row.dataset.fetchRunning === "1" || !!row.dataset.restarting;
             if (state === "waiting") {
                 status.innerHTML = '<span class="status-dot"></span><span data-connect-status-text>Waiting</span>';
+                againConnect.textContent = "Connect";
             } else if (state === "checking") {
-                status.innerHTML = '<span class="status-spinner"></span><span data-connect-status-text>Connecting</span>';
+                status.classList.add("processing");
+                status.innerHTML = '<span class="status-spinner"></span><span data-connect-status-text>Connecting...</span>';
+                againConnect.innerHTML = '<span class="status-spinner" aria-hidden="true"></span> Connecting...';
             } else if (state === "connected") {
                 status.classList.add("success");
-                status.innerHTML = '<span>&#10003;</span><span data-connect-status-text>Connected</span>';
+                status.innerHTML = '<span class="status-dot"></span><span data-connect-status-text>Connected</span>';
+                againConnect.textContent = "Reconnect";
+            } else if (state === "disconnected") {
+                status.classList.add("failed");
+                status.innerHTML = '<span class="status-dot"></span><span data-connect-status-text>Disconnected</span>';
+                againConnect.textContent = "Reconnect";
             } else if (state === "failed") {
                 status.classList.add("failed");
-                status.innerHTML = '<span>&#10007;</span><span data-connect-status-text>Failed</span>';
-                status.title = message || "";
-                againConnect.disabled = allConnectRunning;
-                status.querySelector("[data-connect-status-text]").textContent = row.dataset.failure || "Failed";
+                status.innerHTML = '<span class="status-dot"></span><span data-connect-status-text>Failed</span>';
+                againConnect.textContent = "Retry";
             }
+            renderFetchStatus(row);
+            refreshGlobalControls();
         }
 
-        function setRowStatus(row, state, message) {
+        function renderFetchStatus(row) {
             const status = row.querySelector("[data-status]");
-            const againFetch = row.querySelector("[data-again-fetch]");
-
+            const fetchButton = row.querySelector("[data-fetch-device]");
+            const connection = row.dataset.connectionState;
+            const state = row.dataset.fetchRunning === "1" ? "fetching"
+                : ["disconnected", "failed"].includes(connection) ? "offline"
+                : row.dataset.fetchState === "not_fetched" && connection === "connected" ? "ready"
+                : row.dataset.fetchState;
             status.className = "device-status";
-            againFetch.style.display = "none";
+            status.classList.toggle("success", ["ready", "completed"].includes(state));
+            status.classList.toggle("processing", state === "fetching");
+            status.classList.toggle("failed", ["failed", "offline"].includes(state));
+            status.title = state === "failed" ? row.dataset.fetchMessage || "" : "";
+            const label = {not_fetched: "Not Fetched", ready: "Ready", fetching: "Fetching", completed: "Completed", failed: "Failed", offline: "Offline"}[state] || "Not Fetched";
+            status.innerHTML = `<span class="${state === "fetching" ? "status-spinner" : "status-dot"}"></span><span data-status-text>${label}</span>`;
+            fetchButton.disabled = connection !== "connected" || state === "fetching" || fetchAllRunning || allConnectRunning || !!row.dataset.restarting;
+        }
 
-            if (state === "waiting") {
-                status.innerHTML = '<span class="status-dot"></span><span data-status-text>Waiting</span>';
-            } else if (state === "fetching") {
-                status.innerHTML = '<span class="status-spinner"></span><span data-status-text>Fetching</span>';
-            } else if (state === "success") {
-                status.classList.add("success");
-                status.innerHTML = '<span>&#10003;</span><span data-status-text>Success</span>';
-            } else if (state === "failed") {
-                status.classList.add("failed");
-                status.innerHTML = '<span>&#10007;</span><span data-status-text>Failed</span>';
-                status.title = message || "";
-                againFetch.disabled = fetchAllRunning;
-                againFetch.style.display = "inline-block";
+        function setRowStatus(row, state, message = "") {
+            if (state === "fetching") row.dataset.fetchRunning = "1";
+            else {
+                delete row.dataset.fetchRunning;
+                row.dataset.fetchState = state;
+                row.dataset.fetchMessage = message;
             }
+            renderFetchStatus(row);
+            refreshGlobalControls();
         }
 
         async function checkDeviceConnection(row) {
@@ -205,7 +219,29 @@
             return result;
         }
 
-        async function processConnectionRow(row) {
+        const pendingConnectionChecks = new WeakMap();
+        let activeConnectionCount = 0;
+        function refreshGlobalControls() {
+            if (!allConnectButton) return;
+            allConnectButton.disabled = allConnectRunning || activeConnectionCount > 0 || fetchAllRunning || activeFetchCount > 0;
+            fetchAllButton.disabled = fetchAllRunning || allConnectRunning || activeConnectionCount > 0 || activeFetchCount > 0 ||
+                !Array.from(document.querySelectorAll('[data-device-row][data-connection-state="connected"]:not([data-restarting])'))
+                    .some((row) => row.dataset.fetchState !== "fetching" && row.dataset.fetchRunning !== "1");
+        }
+        function processConnectionRow(row) {
+            if (pendingConnectionChecks.has(row)) return pendingConnectionChecks.get(row);
+            activeConnectionCount += 1;
+            const check = runConnectionCheck(row);
+            pendingConnectionChecks.set(row, check);
+            check.finally(() => {
+                pendingConnectionChecks.delete(row);
+                activeConnectionCount -= 1;
+                refreshGlobalControls();
+            });
+            return check;
+        }
+
+        async function runConnectionCheck(row) {
             if (row.dataset.restarting) return false;
             row.dataset.failure = "";
             setConnectionStatus(row, "checking");
@@ -214,7 +250,7 @@
                 setConnectionStatus(row, "connected");
                 return true;
             } catch (error) {
-                setConnectionStatus(row, "failed", error.message);
+                setConnectionStatus(row, ["Offline", "Disconnected"].includes(row.dataset.failure) ? "disconnected" : "failed", error.message);
                 return false;
             } finally {
                 document.getElementById("connected-devices-count").textContent =
@@ -235,8 +271,11 @@
             });
             const result = await response.json().catch(() => ({}));
             if (!response.ok || !result.success) {
-                throw new Error(result.message || result.error || "Failed to fetch attendance logs.");
+                const error = new Error(result.message || result.error || "Failed to fetch attendance logs.");
+                error.connectionState = result.connection_status;
+                throw error;
             }
+            setConnectionStatus(row, "connected");
 
             if (!apiUser || !apiPassword) {
                 throw new Error("CMS API user is not configured.");
@@ -277,63 +316,125 @@
             return result;
         }
 
+        async function recordFetchStatus(row, state, message = "") {
+            const formData = new FormData();
+            formData.append("csrfmiddlewaretoken", csrfToken);
+            formData.append("status", state);
+            formData.append("message", message);
+            const response = await fetch(row.dataset.fetchStatusUrl, {method: "POST", body: formData});
+            if (!response.ok) throw new Error("Could not save the attendance status.");
+        }
+
         async function processRow(row) {
-            if (row.dataset.restarting) return false;
+            if (row.dataset.restarting || row.dataset.connectionState !== "connected" || row.dataset.fetchRunning === "1" || pendingConnectionChecks.has(row)) return false;
+            activeFetchCount += 1;
             setRowStatus(row, "fetching");
+            row.querySelector("[data-again-connect]").disabled = true;
             try {
                 await fetchDevice(row);
-                setRowStatus(row, "success");
+                await recordFetchStatus(row, "completed");
+                setRowStatus(row, "completed");
+                sessionFetchCount += 1;
+                document.getElementById("successful-fetch-count").textContent = sessionFetchCount;
                 return true;
             } catch (error) {
+                if (error.connectionState) setConnectionStatus(row, error.connectionState);
+                try { await recordFetchStatus(row, "failed", error.message); } catch (saveError) { /* Keep the visible failure. */ }
                 setRowStatus(row, "failed", error.message);
                 return false;
+            } finally {
+                activeFetchCount -= 1;
+                row.querySelector("[data-again-connect]").disabled = allConnectRunning || fetchAllRunning || !!row.dataset.restarting;
+                refreshGlobalControls();
             }
         }
 
         document.querySelectorAll("[data-again-connect]").forEach((button) => {
             button.addEventListener("click", async function() {
+                if (this.disabled || allConnectRunning) return;
                 const row = this.closest("[data-device-row]");
                 this.disabled = true;
                 allConnectButton.disabled = true;
                 window.appNotify("info", `Checking ${row.dataset.deviceName}...`);
                 const connected = await processConnectionRow(row);
-                allConnectButton.disabled = !!document.querySelector("[data-device-row]:not([data-restarting]) [data-connect-status] .status-spinner");
                 window.appNotify(
                     connected ? "success" : "error",
                     connected ? "Device connected successfully." : row.querySelector("[data-connect-status]").title || "Unable to connect to the device."
                 );
-                this.disabled = false;
+                this.disabled = allConnectRunning;
             });
         });
 
-        document.querySelectorAll("[data-again-fetch]").forEach((button) => {
+        document.querySelectorAll("[data-fetch-device]").forEach((button) => {
             button.addEventListener("click", async function() {
+                if (this.disabled || fetchAllRunning || allConnectRunning || activeConnectionCount) return;
                 if (!startDate.value || !endDate.value) {
                     summary.textContent = "Please select start and end dates.";
                     window.appNotify("warning", "Please select start and end dates.");
                     return;
                 }
                 const row = this.closest("[data-device-row]");
-                this.disabled = true;
                 window.appNotify("info", `Fetching attendance for ${row.dataset.deviceName}...`);
                 const success = await processRow(row);
                 window.appNotify(
                     success ? "success" : "error",
                     success ? "Attendance fetched successfully." : row.querySelector("[data-status]").title || "Attendance fetch failed."
                 );
-                this.disabled = false;
+                renderFetchStatus(row);
             });
         });
 
+        const actionMenus = document.querySelectorAll(".device-actions-menu");
+        const menuLists = new WeakMap();
+        actionMenus.forEach((menu) => menuLists.set(menu, menu.querySelector(".device-actions-list")));
+        function positionActionMenu(menu) {
+            const trigger = menu.querySelector("summary").getBoundingClientRect();
+            const list = menuLists.get(menu);
+            const width = list.offsetWidth;
+            const height = list.offsetHeight;
+            list.style.left = `${Math.max(8, Math.min(trigger.right - width, window.innerWidth - width - 8))}px`;
+            list.style.top = `${trigger.bottom + height + 8 <= window.innerHeight ? trigger.bottom + 4 : Math.max(8, trigger.top - height - 4)}px`;
+        }
+        function closeActionMenu(menu) {
+            if (!menu.open) return;
+            menu.open = false;
+            menu.append(menuLists.get(menu));
+        }
+        actionMenus.forEach((menu) => {
+            menu.addEventListener("toggle", () => {
+                if (menu.open) {
+                    actionMenus.forEach((other) => { if (other !== menu) closeActionMenu(other); });
+                    document.body.append(menuLists.get(menu));
+                    positionActionMenu(menu);
+                } else {
+                    menu.append(menuLists.get(menu));
+                }
+            });
+        });
+        document.addEventListener("click", (event) => {
+            actionMenus.forEach((menu) => {
+                const list = menuLists.get(menu);
+                if (menu.open && (!menu.contains(event.target) && !list.contains(event.target) || list.contains(event.target))) closeActionMenu(menu);
+            });
+        });
+        document.addEventListener("keydown", (event) => {
+            if (event.key === "Escape") actionMenus.forEach(closeActionMenu);
+        });
+        window.addEventListener("resize", () => actionMenus.forEach((menu) => { if (menu.open) positionActionMenu(menu); }));
+        document.addEventListener("scroll", () => actionMenus.forEach(closeActionMenu), true);
+
         if (allConnectButton) {
             allConnectButton.addEventListener("click", async function() {
-                const rows = Array.from(document.querySelectorAll("[data-device-row]:not([data-restarting])"));
+                if (allConnectRunning || activeConnectionCount || fetchAllRunning || activeFetchCount) return;
+                const rows = Array.from(document.querySelectorAll("[data-device-row]:not([data-restarting])"))
+                    .filter((row) => row.dataset.fetchRunning !== "1" && row.dataset.fetchState !== "fetching");
                 let connectedCount = 0;
                 let failedCount = 0;
 
-                rows.forEach((row) => setConnectionStatus(row, "waiting"));
                 allConnectRunning = true;
-                allConnectButton.disabled = true;
+                rows.forEach((row) => { row.querySelector("[data-again-connect]").disabled = true; });
+                document.querySelectorAll("[data-device-row]").forEach(renderFetchStatus);
+                refreshGlobalControls();
                 allConnectButton.textContent = "Checking...";
                 allConnectButton.setAttribute("aria-busy", "true");
                 connectSummary.textContent = "";
@@ -347,19 +448,14 @@
                         failedCount += 1;
                     }
                     connectSummary.textContent = `Connected: ${connectedCount} Failed: ${failedCount}`;
-                    const connectedDevicesCount = document.getElementById("connected-devices-count");
-                    if (connectedDevicesCount) {
-                        connectedDevicesCount.textContent = connectedCount;
-                    }
                 }
 
                 allConnectRunning = false;
                 document.querySelectorAll("[data-again-connect]").forEach((button) => {
-                    if (button.style.display !== "none" && !button.closest("[data-device-row]").dataset.restarting) {
-                        button.disabled = false;
-                    }
+                    button.disabled = !!button.closest("[data-device-row]").dataset.restarting;
                 });
-                allConnectButton.disabled = false;
+                document.querySelectorAll("[data-device-row]").forEach(renderFetchStatus);
+                refreshGlobalControls();
                 allConnectButton.removeAttribute("aria-busy");
                 allConnectButton.textContent = "Check all connections";
                 window.appNotify(failedCount ? "error" : "success", `All devices processed. Connected: ${connectedCount}, Failed: ${failedCount}.`);
@@ -368,19 +464,21 @@
 
         if (fetchAllButton) {
             fetchAllButton.addEventListener("click", async function() {
+                if (fetchAllRunning || allConnectRunning || activeConnectionCount || activeFetchCount) return;
                 if (!startDate.value || !endDate.value) {
                     summary.textContent = "Please select start and end dates.";
                     window.appNotify("warning", "Please select start and end dates.");
                     return;
                 }
 
-                const rows = Array.from(document.querySelectorAll("[data-device-row]:not([data-restarting])"));
+                const rows = Array.from(document.querySelectorAll('[data-device-row][data-connection-state="connected"]:not([data-restarting])'))
+                    .filter((row) => row.dataset.fetchRunning !== "1" && row.dataset.fetchState !== "fetching");
                 let successCount = 0;
                 let failedCount = 0;
 
-                rows.forEach((row) => setRowStatus(row, "waiting"));
                 fetchAllRunning = true;
-                fetchAllButton.disabled = true;
+                document.querySelectorAll("[data-device-row]").forEach(renderFetchStatus);
+                refreshGlobalControls();
                 fetchAllButton.textContent = "Fetching...";
                 fetchAllButton.setAttribute("aria-busy", "true");
                 summary.textContent = "";
@@ -394,23 +492,16 @@
                         failedCount += 1;
                     }
                     summary.textContent = `Completed: ${successCount} Success, ${failedCount} Failed`;
-                    const successfulFetchCount = document.getElementById("successful-fetch-count");
-                    if (successfulFetchCount) {
-                        successfulFetchCount.textContent = successCount;
-                    }
                 }
 
                 fetchAllRunning = false;
-                document.querySelectorAll("[data-again-fetch]").forEach((button) => {
-                    if (button.style.display !== "none") {
-                        button.disabled = false;
-                    }
-                });
-                fetchAllButton.disabled = false;
+                document.querySelectorAll("[data-device-row]").forEach(renderFetchStatus);
+                refreshGlobalControls();
                 fetchAllButton.removeAttribute("aria-busy");
-                    fetchAllButton.textContent = "Fetch attendance for all devices";
+                fetchAllButton.textContent = "Fetch attendance for all devices";
                 window.appNotify(failedCount ? "error" : "success", `All devices processed. Success: ${successCount}, Failed: ${failedCount}.`);
             });
         }
+        refreshGlobalControls();
     </script>
 {% endblock %}

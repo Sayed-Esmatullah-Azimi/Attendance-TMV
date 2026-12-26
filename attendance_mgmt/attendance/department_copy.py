@@ -8,7 +8,7 @@ from zk.user import User
 
 from . import download_credentials, fingerprint_evidence as evidence, roles, transfer_service
 from .branch_assignments import INACTIVE
-from .exchange_archive import decrypt, destination, save_sample, unpack
+from .exchange_archive import decrypt, descendant_departments, destination, save_sample, unpack
 from .fingerprint_service import pin_key, template_key
 from .models import (BranchAssignment, CMSImportBaseline, Device, DeviceEnrollment, Employee,
                      EmployeeExchange, ExchangeEntry, FingerprintTemplate)
@@ -25,8 +25,9 @@ def people_in_scope(*, templates=False):
             table="employees", record_id=OuterRef("pk")))).prefetch_related(Prefetch("enrollments", queryset=links))
 
 
-def people(branch, department, *, templates=False):
-    return people_in_scope(templates=templates).filter(branch=branch, department=department)
+def people(branch, department, *, templates=False, department_ids=None):
+    ids = department_ids if department_ids is not None else descendant_departments(department.pk)
+    return people_in_scope(templates=templates).filter(branch=branch, department_id__in=ids)
 
 
 def eligible(person):
@@ -54,12 +55,13 @@ def members(branch, department):
     # Count distinct locally stored fingers without loading biometric data into the picker.
     fingers = defaultdict(set)
     records = defaultdict(list)
+    ids = descendant_departments(department.pk)
     saved = FingerprintTemplate.objects.filter(enrollment__active=True, enrollment__employee__branch=branch,
-        enrollment__employee__department=department).select_related("enrollment").defer("ciphertext")
+        enrollment__employee__department_id__in=ids).select_related("enrollment").defer("ciphertext")
     for fp in saved:
         records[fp.enrollment.employee_id].append(fp)
         fingers[fp.enrollment.employee_id].add(fp.finger)
-    for person in people(branch, department):
+    for person in people(branch, department, department_ids=ids):
         yield dict(key=person.pk, employee=person.pk, name=str(person).strip(),
                    pin=local_pin(person), count=len(fingers[person.pk]), selectable=eligible(person),
                    fingerprints=evidence.counts(records[person.pk]))
@@ -213,7 +215,8 @@ def copy_fingers(person, entry, t, user, row, serial):
 
 @sensitive_variables()
 def copy_employee(job, entry, t, serial, checking):
-    person = people(*destination(job.options), templates=not checking).filter(pk=entry.employee_id).first()
+    person = people(*destination(job.options), templates=not checking,
+                    department_ids=t.department_ids).filter(pk=entry.employee_id).first()
     if (not person or not eligible(person) or str(person).strip() != entry.name
             or local_pin(person) != (entry.pin if entry.detail["mapped"] else "")):
         raise Conflict("Employee identity, eligibility or department changed. Select again.")

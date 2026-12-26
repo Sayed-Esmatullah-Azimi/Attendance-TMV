@@ -5,6 +5,7 @@
 .transfer-tabs a[aria-current], #department-transfer .department-tree a[aria-current] { background:#2059c5; color:white; }
 .copy-grid { grid-template-columns:minmax(0,2fr) minmax(0,3fr); align-items:start; }
 .department-copy { display:grid; gap:1rem; min-width:0; grid-template-columns:minmax(0,1fr); }
+.device-members { grid-column:1 / -1; }
 #department-transfer [hidden] { display:none; }
 #department-transfer section { display:block; min-width:0; padding:clamp(1rem,2vw,1.6rem); overflow-wrap:anywhere; }
 #department-transfer h3 { margin:0 0 1rem; font-size:1.16rem; }

@@ -7,16 +7,8 @@
     let active = false;
 
     function refreshRow(row, state, text, message = "") {
-        if (state !== "progress") window.setConnectionStatus(row, state, message);
+        window.setConnectionStatus(row, state === "progress" ? "checking" : state, message);
         const status = row.querySelector("[data-connect-status]");
-        if (state === "progress" && !status.querySelector(".status-spinner")) {
-            const spinner = document.createElement("span");
-            spinner.className = "status-spinner";
-            const label = document.createElement("span");
-            label.dataset.connectStatusText = "";
-            status.className = "device-status";
-            status.replaceChildren(spinner, label);
-        }
         status.querySelector("[data-connect-status-text]").textContent = text;
         status.title = message;
         document.getElementById("connected-devices-count").textContent =
@@ -49,8 +41,11 @@
             delete row.dataset.restarting;
             row.removeAttribute("aria-busy");
             controls.forEach(([item, disabled]) => {
-                item.disabled = item.matches("[data-again-connect]") ? allConnectRunning : disabled;
+                item.disabled = item.matches("[data-again-connect]")
+                    ? allConnectRunning || row.dataset.connectionState === "checking" : disabled;
             });
+            window.renderFetchStatus?.(row);
+            window.refreshGlobalControls?.();
             links.forEach(([item, tabIndex]) => {
                 item.removeAttribute("aria-disabled");
                 if (tabIndex === null) item.removeAttribute("tabindex");
@@ -192,9 +187,9 @@
         }
     }
 
-    directory.addEventListener("click", event => {
+    document.addEventListener("click", event => {
         const button = event.target.closest("[data-restart], [data-restart-retry]");
-        if (!button || button.disabled) return;
+        if (!button || button.disabled || !directory.contains(button)) return;
         const row = button.closest("[data-device-row]");
         if (button.hasAttribute("data-restart")) restart(button, row);
         else if (button.dataset.restartRetry) retry(row, button.dataset.restartRetry);

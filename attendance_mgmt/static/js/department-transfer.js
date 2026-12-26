@@ -7,10 +7,10 @@
     const phase = el("phase"), review = el("exceptions");
     const csrf = root.querySelector("[name=csrfmiddlewaretoken]").value;
     const selected = new Map();
-    let ticket, scope, busy = false, generation = 0;
+    let ticket, ticketUrl, scope, eligibleTotal = 0, busy = false, generation = 0;
 
     function update() {
-        copy.disabled = busy || !device.value || !scope || !(out ? selected.size : ticket);
+        copy.disabled = busy || !device.value || !scope || !selected.size || (!out && !ticket);
     }
 
     async function request(action, payload = {}) {
@@ -26,30 +26,30 @@
         return data;
     }
 
+    async function releaseUrl(url, value) {
+        if (!url || !value) return;
+        await fetch(url, {method:"POST", mode:"same-origin", headers:{"X-CSRFToken":csrf},
+            body:new URLSearchParams({action:"release", ticket:value})}).catch(() => {});
+    }
+    async function releaseTicket() {
+        const value = ticket, url = ticketUrl;
+        ticket = ticketUrl = null;
+        await releaseUrl(url, value);
+    }
+    window.addEventListener("pagehide", () => { if (!busy) releaseTicket(); });
+
     device.onchange = async () => {
-        ticket = null;
+        if (out) { update(); return; }
+        ++generation;
+        await releaseTicket();
+        selected.clear();
+        eligibleTotal = 0;
         update();
-        if (out) return;
-        const version = ++generation;
         const status = el("connection");
         status.dataset.state = "";
-        status.textContent = device.value ? "Connecting…" : "No device selected";
-        el("total").textContent = "—";
-        if (!device.value) return;
-        try {
-            const data = await request("inspect", {selection:"all"});
-            if (version !== generation) return;
-            el("total").textContent = data.total;
-            status.textContent = "Connected";
-            status.dataset.state = "connected";
-            if (data.total) ticket = data.ticket;
-            update();
-        } catch (error) {
-            if (version !== generation) return;
-            status.textContent = error.message;
-            status.dataset.state = "error";
-            device.value = "";
-        }
+        status.textContent = device.value ? "Select a destination department" : "No device selected";
+        el("total").textContent = "?";
+        if (device.value && scope) loadMembers();
     };
 
     async function loadMembers(person) {
@@ -62,7 +62,38 @@
         summary.textContent = "Loading employees…";
         list.replaceChildren();
         try {
-            const {rows} = await request("members", scope);
+            let rows;
+            if (out) {
+                ({rows} = await request("members", scope));
+            } else {
+                await releaseTicket();
+                const url = device.selectedOptions[0]?.dataset.url;
+                const data = await request("employees", scope);
+                if (version !== generation) {
+                    await releaseUrl(url, data.ticket);
+                    return;
+                }
+                ticket = data.ticket;
+                ticketUrl = url;
+                rows = data.employees.map(([pin, name], key) => ({key, pin, name,
+                    group:data.info[key].group, reason:data.info[key].reason,
+                    selectable:["existing", "new"].includes(data.info[key].group),
+                    fingerDisplay:data.empty_fingers ? "0" : data.info[key].fingers ?? "—"}));
+                eligibleTotal = rows.filter(row => row.selectable).length;
+                el("total").textContent = rows.length;
+                el("connection").textContent = "Connected · " + eligibleTotal + " eligible";
+                el("connection").dataset.state = "connected";
+                const warnings = el("device-review"), list = warnings.querySelector("ul");
+                list.replaceChildren();
+                for (const row of rows.filter(item => !item.selectable)) {
+                    const item = document.createElement("li");
+                    item.textContent = [row.pin, row.name, row.reason].filter(Boolean).join(" · ");
+                    list.append(item);
+                }
+                warnings.hidden = !list.children.length;
+                warnings.querySelector("summary").textContent = list.children.length + " users needing review";
+                warnings.open = false;
+            }
             if (version !== generation) return;
             const items = [];
             function describe() {
@@ -80,14 +111,14 @@
                     if (box.checked) selected.set(row.key, row);
                     else selected.delete(row.key);
                 }
-                choose(row.employee === person);
+                choose(out ? row.employee === person : row.selectable);
                 box.onchange = () => { choose(box.checked); describe(); };
                 tr.insertCell().append(box);
                 row.pinCell = tr.insertCell();
                 row.pinCell.textContent = row.pin || "—";
                 tr.insertCell().textContent = row.name;
                 const cell = tr.insertCell(), stats = row.fingerprints;
-                cell.textContent = stats && stats["Total Stored"] ?
+                cell.textContent = !out ? row.fingerDisplay : stats && stats["Total Stored"] ?
                     [stats["Total Stored"] + " stored", stats["Ready for Transfer"] + " ready",
                      ...["Pending Verification", "Invalid", "Incompatible"].filter(key => stats[key])
                         .map(key => stats[key] + " " + key.toLowerCase())].join(" · ") : "0";
@@ -109,7 +140,10 @@
             };
             describe();
         } catch (error) {
-            if (version === generation) summary.textContent = error.message;
+            if (version === generation) {
+                summary.textContent = error.message;
+                if (!out) { el("connection").textContent = error.message; el("connection").dataset.state = "error"; }
+            }
         } finally {
             if (version === generation) members.inert = false;
         }
@@ -132,7 +166,7 @@
         }
         group.open = true;
         el("department-path").textContent = [group.querySelector("a").textContent, ...path].join(" / ");
-        if (out) loadMembers(person);
+        if (out || device.value) loadMembers(person);
         update();
     }
     tree.onclick = event => {
@@ -229,8 +263,10 @@
         try {
             if (out) return await restore();
             const data = await window.employeeDownload.run((action, job) =>
-                request(action, job ? {job, review:1} : {...scope, ticket, reassign:1, review:1}), bar, phase);
-            ticket = null;
+                request(action === "start" ? "selected" : action, job ? {job, review:1} :
+                    {...scope, ticket, scope:selected.size === eligibleTotal ? "all" : "selected",
+                     selected:JSON.stringify([...selected.keys()]), review:1}), bar, phase);
+            ticket = ticketUrl = null;
             el("total").textContent = data.total;
             await window.employeeDownload.report(device.selectedOptions[0].dataset.url, csrf, data, true);
         } catch (error) {

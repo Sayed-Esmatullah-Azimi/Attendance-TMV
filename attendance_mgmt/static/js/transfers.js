@@ -233,11 +233,14 @@
             render(await request(action, {operation:job.operation}));
             while (job.status === "Running" && !cancelling) {
                 let waiting = true;
+                let polling = false;
                 const timer = setInterval(async () => {
+                    if (polling) return;
+                    polling = true;
                     try {
                         const data = await request("status");
                         if (waiting) render(data);
-                    } catch {}
+                    } catch {} finally { polling = false; }
                 }, 1200);
                 try {
                     render(await request("next", {item:job.current}));
@@ -299,7 +302,12 @@
         heading.append(button);
         element("columns").append(heading);
     }
-    for (const key of ["search", "branch", "department"]) element(key).oninput = () => draw(true);
+    let searchTimer;
+    element("search").oninput = () => {
+        clearTimeout(searchTimer);
+        searchTimer = setTimeout(() => draw(true), 120);
+    };
+    for (const key of ["branch", "department"]) element(key).oninput = () => draw(true);
     root.querySelectorAll("[name=operation]").forEach(input => input.onchange = updateSelection);
     element("previous").onclick = () => { page--; draw(); };
     element("next").onclick = () => { page++; draw(); };

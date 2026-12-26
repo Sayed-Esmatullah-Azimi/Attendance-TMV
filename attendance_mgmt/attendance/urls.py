@@ -16,6 +16,7 @@ urlpatterns = [
     path("fetch-attendance/<int:device_id>", views.device_details, name="device_details"),
     path("connect/", views.connect, name="connect"),
     path("check-connection/", views.check_connection, name="check_connection"),
+    path("devices/<int:device_id>/fetch-status/", views.record_device_fetch_status, name="device_fetch_status"),
     path("devices/<int:pk>/restart/", device_restart.start, name="device_restart"),
     path("devices/<int:pk>/restart/<int:restart_id>/", device_restart.status, name="device_restart_status"),
     path("devices/<int:pk>/restart/<int:restart_id>/retry/", device_restart.retry_connection,

@@ -33,6 +33,25 @@
             </section>
             {% include "management/transfer_device.html" %}
         </div>
+        {% else %}
+        <div class="department-copy device-members">
+            <section class="panel-card management-panel" id="members">
+                <h3>Device Users</h3>
+                <input type="search" id="member-search" placeholder="Search User ID or name" aria-label="Search User ID or name">
+                <div class="management-actions">
+                    <button type="button" class="btn btn-secondary btn-sm" id="select-members">Select All</button>
+                    <button type="button" class="btn btn-secondary btn-sm" id="clear-members">Deselect All</button>
+                    <span id="selection" role="status"></span>
+                </div>
+                <div class="table-wrap">
+                    <table class="management-table">
+                        <thead><tr><th aria-label="Select"></th><th>User ID</th><th>Employee Name</th><th>Fingerprints</th></tr></thead>
+                        <tbody id="member-list"></tbody>
+                    </table>
+                </div>
+                <details id="device-review" hidden><summary>Users needing review</summary><ul></ul></details>
+            </section>
+        </div>
         {% endif %}
     </div>
     <div class="copy-actions">
@@ -42,6 +61,6 @@
     </div>
     <details id="exceptions" hidden><summary>Review exceptions</summary><ul></ul></details>
 </div>
-<script src="{% static 'js/download-progress.js' %}?v=9" defer></script>
+<script src="{% static 'js/download-progress.js' %}?v=10" defer></script>
 <script src="{% static 'js/department-transfer.js' %}?v=4" defer></script>
 {% endblock %}

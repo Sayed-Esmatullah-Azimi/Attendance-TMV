@@ -209,6 +209,23 @@ class DeviceAdmin(UnifiedDeleteAdmin):
     list_filter = ("branch",)
     actions = None
 
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        field = super().formfield_for_foreignkey(db_field, request, **kwargs)
+        match = getattr(request, "resolver_match", None)
+        if db_field.name == "branch" and match and match.url_name == "attendance_device_changelist":
+            # The changelist renders one editable form per device. Freeze the
+            # branch options once so rendering does not query branches per row.
+            choices = getattr(request, "_device_branch_choices", None)
+            if choices is None:
+                choices = tuple(
+                    ([('', field.empty_label)] if field.empty_label is not None else []) +
+                    [(field.prepare_value(branch), field.label_from_instance(branch))
+                     for branch in field.queryset]
+                )
+                request._device_branch_choices = choices
+            field.choices = choices
+        return field
+
     def render_change_form(self, request, context, add=False, change=False, form_url="", obj=None):
         form = context["adminform"].form
         use_global = (form["use_global_finger_slots"].value() if "use_global_finger_slots" in form.fields
@@ -368,6 +385,7 @@ class AutoFetchLogAdmin(UnifiedDeleteAdmin):
 
 @admin.register(AutoFetchDeviceLog)
 class AutoFetchDeviceLogAdmin(UnifiedDeleteAdmin):
+    list_per_page = 50
     list_display = (
         "device_name_snapshot",
         "device_ip_snapshot",

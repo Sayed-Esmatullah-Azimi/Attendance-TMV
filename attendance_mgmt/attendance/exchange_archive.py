@@ -45,9 +45,30 @@ class NeedsReview(Conflict):
         self.candidates = candidates
 
 
+class OutsideHierarchy(Conflict):
+    pass
+
+
+def descendant_departments(root_id):
+    """Resolve an arbitrary-depth tree with one department query."""
+    children = defaultdict(list)
+    for pk, parent_id in Department.objects.values_list("pk", "parent_department_id"):
+        children[parent_id].append(pk)
+    found, pending = set(), [root_id]
+    while pending:
+        pk = pending.pop()
+        if pk in found:
+            continue
+        found.add(pk)
+        pending.extend(children[pk])
+    return found
+
+
 class Directory:
-    def __init__(self, terminal):
+    def __init__(self, terminal, department_id=None):
         self.terminal = terminal
+        self.department_id = department_id
+        self.department_ids = descendant_departments(department_id) if department_id is not None else None
         self.card_counts = Counter(user.card for user in terminal.users if user.card)
         self.revision = self.version()
         self.excluded = set(BranchAssignment.objects.filter(device=terminal.device, excluded=True)
@@ -64,7 +85,9 @@ class Directory:
         self.profiles = defaultdict(list)
         self.other = defaultdict(set)
         self.retired = set()
+        self.registrations = defaultdict(list)
         self.people = {}
+        self.scoped_ids = set()
         self.links = defaultdict(list)
         for link in terminal.assignments:
             if link.user_id:
@@ -76,6 +99,8 @@ class Directory:
                 "first_name", "last_name", "employment_status", "branch_id", "department_id",
                 "terminal_profile__user_id", "terminal_profile__role", "terminal_profile__card_number"):
             self.people[employee.pk] = employee
+            if self.department_ids is not None and employee.department_id in self.department_ids:
+                self.scoped_ids.add(employee.pk)
             self.names[name_key(str(employee))].append(employee.pk)
             if terminal.projection:
                 self.compact[terminal_name(str(employee))].append(employee.pk)
@@ -86,6 +111,7 @@ class Directory:
                     self.cards[local.card_number.lstrip("0")].append(employee.pk)
         for device, pin, pk, active, uid, vp, vu in DeviceEnrollment.all_objects.values_list(
                 "device_id", "user_id", "employee_id", "active", "uid", "verified_pin", "verified_uid"):
+            self.registrations[pk].append((device, pin, active))
             if not pin:
                 continue
             if device != terminal.device.pk:
@@ -94,6 +120,22 @@ class Directory:
                     self.verified[pin].add(pk)
             elif not active:
                 self.retired.add(pin_key(pin))
+
+    def legacy_rebind(self, user, link, person):
+        """Accept a stale pre-CMS owner only with independent ID and name evidence."""
+        old = link.employee
+        old_tokens = {token for token in name_key(user.name).split() if len(token) >= 5
+                      and token not in {"sayed", "mohammad", "abdul"}}
+        cms_tokens = {token for token in name_key(str(person)).split() if len(token) >= 5}
+        return (person.pk in self.cms and old.pk not in self.cms
+                and old.department_id is None and getattr(old, "terminal_profile", None) is None
+                and terminal_name(str(old)) == terminal_name(user.name)
+                and bool(old_tokens & cms_tokens)
+                and self.registrations[old.pk] == [(self.terminal.device.pk, user.user_id, True)]
+                and not any(device == self.terminal.device.pk for device, _, _ in self.registrations[person.pk])
+                and not link.role_import_binding and not link.role_import_by_id
+                and set(self.other[pin_key(user.user_id)]) <= {old.pk, person.pk}
+                and set(self.profiles[pin_key(user.user_id)]) <= {old.pk, person.pk})
 
     @staticmethod
     def version():
@@ -106,8 +148,40 @@ class Directory:
         if self.version() != self.revision:
             self.terminal.assignments = list(DeviceEnrollment.objects.filter(device=self.terminal.device)
                 .select_related("employee__terminal_profile"))
-            self.__init__(self.terminal)
+            self.__init__(self.terminal, self.department_id)
         return self
+
+    def scoped_match(self, user, link, key):
+        pin = user.user_id
+        if pin.isascii() and pin.isdecimal() and len(pin) <= 19:
+            pk = int(pin)
+            person = self.people.get(pk)
+            if person and pin != str(pk):
+                raise Conflict("Leading-zero User ID differs from the local Employee ID. No automatic match was made.")
+            if person:
+                if pk not in self.scoped_ids:
+                    raise OutsideHierarchy("Employee ID exists outside the selected department hierarchy.")
+                if link and link.employee_id != pk:
+                    raise Conflict("Device PIN is assigned to another local employee.")
+                if set(self.other[key]) - {pk} or set(self.profiles[key]) - {pk}:
+                    raise Conflict("This User ID belongs to another employee registration.")
+                local = getattr(person, "terminal_profile", None)
+                if local and local.user_id and local.user_id != pin:
+                    raise Conflict("Saved profile User ID differs from the device User ID.")
+                if not link:
+                    prior = self.links[pk]
+                    if prior:
+                        if len(prior) != 1 or prior[0].uid or prior[0].user_id:
+                            raise Conflict("Another registration exists for this employee.")
+                        link = prior[0]
+                return person, link
+        if link or self.other[key] or self.profiles[key]:
+            raise Conflict("This User ID already has a local registration requiring review.")
+        if user.card and self.cards[str(user.card)]:
+            raise Conflict("Card is linked to another employee.")
+        if not user.name.strip() or user.name == "NN-" + pin:
+            raise Unsupported("A new employee needs a readable terminal name.")
+        return None, None
 
     def evidence(self, user):
         pin = user.user_id
@@ -139,7 +213,8 @@ class Directory:
         pin = user.user_id
         key = pin_key(pin)
         self.terminal.find(pin)
-        if not user.name.strip() or user.name == "NN-" + pin or len(user.name) > 100 or len(pin) > 64:
+        if (len(user.name) > 100 or len(pin) > 64 or
+                (self.department_ids is None and (not user.name.strip() or user.name == "NN-" + pin))):
             raise Unsupported("Missing or unsupported terminal name or PIN.")
         links = self.by_pin[key]
         if len(links) > 1 or (links and links[0].user_id != pin):
@@ -153,51 +228,70 @@ class Directory:
             # by_pin already checked uniqueness across all local assignments.
             self.terminal.verify_owner(link, user)
             employee = link.employee
+            if self.department_ids is not None:
+                if pin.isascii() and pin.isdecimal() and len(pin) <= 19:
+                    pk = int(pin)
+                    if pk in self.people and pin != str(pk):
+                        raise Conflict("Leading-zero User ID differs from the local Employee ID. No automatic match was made.")
+                    if pk in self.people and pk not in self.scoped_ids:
+                        raise OutsideHierarchy("Employee ID exists outside the selected department hierarchy.")
+                    if pk in self.people and pk != employee.pk:
+                        candidate = self.people[pk]
+                        if not self.legacy_rebind(user, link, candidate):
+                            raise Conflict("Verified device registration belongs to a different employee ID.")
+                        employee = candidate
+                if employee.department_id not in self.department_ids:
+                    raise OutsideHierarchy("Employee ID exists outside the selected department hierarchy.")
         else:
             if key in self.retired:
                 raise Conflict("Archived registration requires review.")
-            evidence = self.evidence(user)
-            if link:
-                evidence[link.employee_id].append("Assigned PIN")
-            if not evidence:
-                if choice:
-                    raise Conflict("Identity evidence changed.")
-                return None, None
-            candidates = set(self.profiles[key]) | self.verified[pin]
-            if link:
-                candidates.add(link.employee_id)
-            if user.card:
-                candidates.update(self.cards[str(user.card)])
-            # CMS has no terminal PIN column. A numeric coincidence alone is insufficient.
-            exact_names = self.names[name_key(user.name)]
-            if not exact_names and self.terminal.projection:
-                compact = terminal_name(user.name)
-                if compact and len(self.compact[compact]) == 1:
-                    exact_names = self.compact[compact]
-            if len(exact_names) == 1:
-                pk = exact_names[0]
-                if pk in self.cms and pin == str(pk):
-                    candidates.add(pk)
-            if choice is not None:
-                if choice not in evidence or (link and choice != link.employee_id):
-                    raise Conflict("Selection is inconsistent with the saved device PIN.")
-                employee = self.people[choice]
-            elif len(candidates) == 1 and next(iter(candidates)) in exact_names:
-                employee = self.people[next(iter(candidates))]
-                if not link and set(self.other[key]) - {employee.pk}:
-                    raise NeedsReview("Other devices use this PIN for different employees.", evidence)
+            if self.department_ids is not None:
+                employee, link = self.scoped_match(user, link, key)
+                if employee is None:
+                    return None, None
             else:
-                raise NeedsReview("Confirm identity. The available identifiers do not uniquely corroborate the name.",
-                                  evidence)
-            local = getattr(employee, "terminal_profile", None)
-            if local and local.user_id and local.user_id != pin and not choice:
-                raise NeedsReview("Profile PIN differs from this terminal PIN.", evidence)
-            if not link:
-                prior = self.links[employee.pk]
-                if prior:
-                    if len(prior) != 1 or prior[0].uid or prior[0].user_id:
-                        raise Conflict("Another registration exists for this employee.")
-                    link = prior[0]
+                evidence = self.evidence(user)
+                if link:
+                    evidence[link.employee_id].append("Assigned PIN")
+                if not evidence:
+                    if choice:
+                        raise Conflict("Identity evidence changed.")
+                    return None, None
+                candidates = set(self.profiles[key]) | self.verified[pin]
+                if link:
+                    candidates.add(link.employee_id)
+                if user.card:
+                    candidates.update(self.cards[str(user.card)])
+                # CMS has no terminal PIN column. A numeric coincidence alone is insufficient.
+                exact_names = self.names[name_key(user.name)]
+                if not exact_names and self.terminal.projection:
+                    compact = terminal_name(user.name)
+                    if compact and len(self.compact[compact]) == 1:
+                        exact_names = self.compact[compact]
+                if len(exact_names) == 1:
+                    pk = exact_names[0]
+                    if pk in self.cms and pin == str(pk):
+                        candidates.add(pk)
+                if choice is not None:
+                    if choice not in evidence or (link and choice != link.employee_id):
+                        raise Conflict("Selection is inconsistent with the saved device PIN.")
+                    employee = self.people[choice]
+                elif len(candidates) == 1 and next(iter(candidates)) in exact_names:
+                    employee = self.people[next(iter(candidates))]
+                    if not link and set(self.other[key]) - {employee.pk}:
+                        raise NeedsReview("Other devices use this PIN for different employees.", evidence)
+                else:
+                    raise NeedsReview("Confirm identity. The available identifiers do not uniquely corroborate the name.",
+                                      evidence)
+                local = getattr(employee, "terminal_profile", None)
+                if local and local.user_id and local.user_id != pin and not choice:
+                    raise NeedsReview("Profile PIN differs from this terminal PIN.", evidence)
+                if not link:
+                    prior = self.links[employee.pk]
+                    if prior:
+                        if len(prior) != 1 or prior[0].uid or prior[0].user_id:
+                            raise Conflict("Another registration exists for this employee.")
+                        link = prior[0]
         if not link and employee.pk in self.excluded:
             raise Conflict("Employee explicitly excluded from this terminal.")
         if employee.employment_status in INACTIVE:
@@ -271,8 +365,9 @@ def describe_samples(group):
 
 
 @sensitive_variables()
-def collect(t, uids, proceed=lambda: True, *, verify=None, index=None, expected=None, advance=None):
-    """Never bulk-read a mixed roster without authorization for every identity."""
+def collect(t, uids, proceed=lambda: True, *, verify=None, index=None, expected=None, advance=None,
+            allow_mixed_bulk=False):
+    """Validate selected templates; mixed bulk requires an explicit caller decision."""
     output = {uid: Samples({}) for uid in uids}
     if not output:
         return output
@@ -304,14 +399,19 @@ def collect(t, uids, proceed=lambda: True, *, verify=None, index=None, expected=
             if attested:
                 group.attested.add(slot)
 
-    if full and verify is None:
+    if (full and verify is None) or allow_mixed_bulk:
         try:
+            if not proceed():
+                raise InterruptedError
             with evidence.bounded_socket(conn) if advance is not None else nullcontext():
                 data = conn.get_templates()
-            if len(data) != conn.fingers or any(r.uid not in output for r in data):
+            if len(data) != conn.fingers or any(r.uid not in t.by_uid for r in data):
                 raise ValueError
             for record in data:
-                add(record, record.uid, record.fid)
+                if record.uid in output and (verify is None or record.fid in verify[record.uid].slots):
+                    add(record, record.uid, record.fid)
+            if not proceed():
+                raise InterruptedError
         except Exception:
             return {uid: Samples({}, "Fingerprint directory incomplete. Retry download.") for uid in output}
     elif getattr(conn, "fingers", None) == 0:

@@ -7,24 +7,18 @@
         const form = find("form"), tree = find(".department-tree");
         const submit = find("[type=submit]"), close = find("[data-cancel]");
         const browse = find("[data-browse]"), status = find("[data-connection]");
-        const move = find("[data-move] input"), review = find("[data-review]");
+        const review = find("[data-review]");
         const panels = [...dialog.querySelectorAll("[data-panel]")];
         const token = find("[name=csrfmiddlewaretoken]").value;
-        let rows = [], ticket, branch, department, running = false, stopping = false;
+        let rows = [], ticket, branch, department, running = false, stopping = false, loading = false;
         const mode = () => find("[name=scope]:checked").value;
-        const chosen = () => rows.filter(row => mode() === "all" ||
-            (mode() === "new" ? row.group === "new" : row.box?.checked));
+        const chosen = () => rows.filter(row => (row.group === "existing" || row.group === "new") &&
+            (mode() === "all" || (mode() === "new" ? row.group === "new" : row.box?.checked)));
 
         function update() {
             const selection = chosen();
             find("[data-count]").textContent = selection.length + " selected";
             submit.disabled = running || !ticket || !department || !selection.length;
-            if (move) {
-                const retained = department && selection.some(row => row.group === "existing" &&
-                    ((row.branch && row.branch !== branch) || (row.department && row.department !== department)));
-                find("[data-move]").hidden = !retained;
-
-            }
         }
 
         function manual() {
@@ -47,10 +41,17 @@
         for (const panel of panels) {
             panel.people = [];
             const search = panel.querySelector("input");
-            search.oninput = () => filter(panel);
+            let filterTimer;
+            search.oninput = () => {
+                clearTimeout(filterTimer);
+                filterTimer = setTimeout(() => filter(panel), 120);
+            };
             search.onkeydown = event => { if (event.key === "Enter") event.preventDefault(); };
             for (const action of ["select","clear","invert"]) {
                 panel.querySelector("[data-" + action + "]").onclick = () => {
+                    if (action === "select" && mode() !== "selected") {
+                        for (const row of rows) if (row.box) row.box.checked = false;
+                    }
                     for (const row of panel.people) if (!row.tr.hidden)
                         row.box.checked = action === "invert" ? !row.box.checked : action === "select";
                     manual();
@@ -95,7 +96,7 @@
             }
             const blocked = rows.filter(row => row.group === "review");
             review.hidden = !blocked.length;
-            review.querySelector("summary").textContent = blocked.length + " need identity review";
+            review.querySelector("summary").textContent = blocked.length + " not eligible for this destination";
             review.querySelector("ul").replaceChildren(...blocked.map(row => {
                 const li = document.createElement("li");
                 li.textContent = [row.pin, row.name, row.reason].join(" · ");
@@ -132,24 +133,27 @@
             }
             branch = Number(group.dataset.branch);
             department = id;
-            // An explicit destination applies to the selection. Keep a manual opt-out across filters and modes.
-            if (move) move.checked = true;
             tree.querySelector("[aria-current]")?.removeAttribute("aria-current");
             link.setAttribute("aria-current", "true");
             find("[data-path]").textContent = group.querySelector("summary a").textContent + " / " + link.textContent;
             update();
+            load();
         };
 
-        async function post(action, job) {
+        async function post(action, job, destination) {
             const body = new URLSearchParams({csrfmiddlewaretoken:token, action:action === "start" ? "selected" : action});
             if (job) body.set("job",job);
+            if (action === "employees") {
+                body.set("branch", destination.branch);
+                body.set("department", destination.department);
+            }
             if (action === "start") {
                 body.set("ticket", ticket);
+                body.set("scope", mode());
                 body.set("selected", JSON.stringify(chosen().map(row => row.index)));
                 body.set("branch", branch);
                 body.set("department", department);
                 body.set("include_fingers", find("[data-fingers]").checked ? "1" : "0");
-                body.set("reassign", move?.checked && !find("[data-move]").hidden ? "1" : "0");
             }
             const response = await fetch(form.action,{method:"POST", body, mode:"same-origin"});
             const data = await response.json().catch(() => ({}));
@@ -159,6 +163,10 @@
         }
         let idle;
         async function load() {
+            if (!department || running || loading) return;
+            loading = true;
+            const requested = department;
+            const destination = {branch, department};
             clearTimeout(idle);
             browse.disabled = submit.disabled = true;
             status.textContent = "Connecting…";
@@ -166,9 +174,13 @@
             await release();
             render({employees:[]});
             try {
-                const data = await post("employees");
+                const data = await post("employees", null, destination);
                 ticket = data.ticket;
                 if (!dialog.open) return release();
+                if (department !== requested || branch !== destination.branch) {
+                    await release();
+                    return;
+                }
                 render(data);
                 status.dataset.online = "yes";
                 status.textContent = "Connected · " + rows.length + " users";
@@ -180,9 +192,13 @@
                 status.textContent = error.message;
             } finally {
                 browse.disabled = false;
+                loading = false;
+                if (department !== requested || branch !== destination.branch) load();
             }
         }
         browse.onclick = load;
+        browse.disabled = true;
+        status.textContent = "Select a destination department.";
         function stop() {
             clearTimeout(idle);
             if (running) {
@@ -213,7 +229,6 @@
             exit();
         };
         dialog.showModal();
-        load();
     }
 
     if (standalone) openPicker(standalone);

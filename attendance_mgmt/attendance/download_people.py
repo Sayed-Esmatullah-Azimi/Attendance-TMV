@@ -4,6 +4,7 @@ from django.db import transaction
 from .branch_assignments import reconcile
 from .exchange_archive import Directory, destination, identity_stamp
 from .models import Device, DeviceEnrollment, Employee, ExchangeEntry
+from .registration_sync import rebind_verified
 from .transfer_devices import Conflict
 
 
@@ -20,7 +21,7 @@ def commit_batch(job, terminal, directory, entries):
     if not Device.objects.filter(pk=terminal.device.pk, ip=terminal.device.ip).exists():
         raise Conflict("Source address changed.")
     directory.current()
-    people, new_people, changed_people = [], [], []
+    people, new_people, changed_people, rebindings = [], [], [], []
     renamed = []
     for entry in entries:
         user = terminal.by_uid.get(entry.key)
@@ -35,22 +36,29 @@ def commit_batch(job, terminal, directory, entries):
             person = Employee(first_name=user.name, last_name="", branch=branch, department=department)
             new_people.append(person)
         else:
-            if not str(person).strip():
+            if link and link.employee_id != person.pk:
+                rebindings.append((link, person))
+                modified = True
+            if not job.options.get("exact_hierarchy") and not str(person).strip():
                 person.first_name = user.name
                 renamed.append(person)
                 modified = True
             home = (person.branch_id, person.department_id)
-            if job.options.get("reassign"):
-                person.branch_id, person.department_id = branch.pk, department.pk
-            else:
-                if not person.department_id and person.branch_id in (None, branch.pk):
-                    person.department_id = department.pk
-                if not person.branch_id and person.department_id == department.pk:
-                    person.branch_id = branch.pk
+            if not job.options.get("exact_hierarchy"):
+                if job.options.get("reassign"):
+                    person.branch_id, person.department_id = branch.pk, department.pk
+                else:
+                    if not person.department_id and person.branch_id in (None, branch.pk):
+                        person.department_id = department.pk
+                    if not person.branch_id and person.department_id == department.pk:
+                        person.branch_id = branch.pk
             if home != (person.branch_id, person.department_id):
                 changed_people.append(person)
                 modified = True
         people.append((entry, user, person, link, created, modified))
+
+    rebind_ids = {link.pk for link, _ in rebindings}
+    old_owners = rebind_verified(terminal, rebindings) if rebindings else set()
 
     Employee.objects.bulk_create(new_people)
     Employee.objects.bulk_update(renamed, ["first_name"])
@@ -68,6 +76,8 @@ def commit_batch(job, terminal, directory, entries):
             if link.pk:
                 changed_links.append(link)
             modified = True
+        elif link.pk in rebind_ids:
+            changed_links.append(link)
         links.append(link)
         entry.employee_id = person.pk
         entry.detail.update(created=created, modified=modified, saved=True,
@@ -77,9 +87,10 @@ def commit_batch(job, terminal, directory, entries):
             entry.status = "Downloaded" if created else "Updated" if modified else "Already Saved"
 
     DeviceEnrollment.objects.bulk_create(new_links)
-    DeviceEnrollment.objects.bulk_update(changed_links, ["uid","user_id","verified_uid","verified_pin","verified_name"])
+    DeviceEnrollment.objects.bulk_update(changed_links, ["employee", "uid","user_id","verified_uid","verified_pin","verified_name"])
     # Bulk writes bypass post_save. Apply the same local membership rules once.
-    changed = {p.pk for p in new_people + changed_people} | {link.employee_id for link in new_links + changed_links}
+    changed = ({p.pk for p in new_people + changed_people} |
+               {link.employee_id for link in new_links + changed_links} | old_owners)
     if changed:
         reconcile(employee_ids=changed)
     persisted = DeviceEnrollment.objects.select_related("employee").in_bulk([link.pk for link in links])
@@ -99,7 +110,8 @@ def commit_batch(job, terminal, directory, entries):
 
 
 def commit_people(job, terminal, entries, guard, problem):
-    directory = Directory(terminal)
+    scope = job.options.get("department") if job.options.get("exact_hierarchy") else None
+    directory = Directory(terminal, scope)
     for start in range(0, len(entries), 64):
         if not guard(job):
             return
@@ -114,7 +126,7 @@ def commit_people(job, terminal, entries, guard, problem):
                     return
                 entry.refresh_from_db()
                 reload_assignments(terminal)
-                directory = Directory(terminal)
+                directory = Directory(terminal, scope)
                 try:
                     commit_batch(job, terminal, directory, [entry])
                 except Exception as error:

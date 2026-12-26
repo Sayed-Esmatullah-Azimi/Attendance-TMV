@@ -233,6 +233,8 @@ class AutoFetchDeviceLog(models.Model):
 
     class Meta:
         ordering = ["-started_at", "device_name_snapshot", "action_type"]
+        indexes = [models.Index(fields=["-started_at", "device_name_snapshot", "action_type"],
+                                name="device_log_recent_idx")]
 
     def __str__(self):
         return f"{self.device_name_snapshot} - {self.get_action_type_display()} - {self.get_status_display()}"
@@ -297,6 +299,33 @@ class AutoFetchDeviceStatus(models.Model):
 
     def __str__(self):
         return f"{self.device_name_snapshot} - {self.get_final_status_display()}"
+
+
+class DeviceConnectionStatus(models.Model):
+    CONNECTED = "connected"
+    DISCONNECTED = "disconnected"
+    FAILED = "failed"
+    STATUS_CHOICES = [
+        (CONNECTED, "Connected"),
+        (DISCONNECTED, "Disconnected"),
+        (FAILED, "Failed"),
+    ]
+
+    device = models.OneToOneField(Device, on_delete=models.CASCADE, related_name="manual_connection_status")
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES)
+    message = models.CharField(max_length=255, blank=True)
+    checked_at = models.DateTimeField(auto_now=True)
+
+
+class DeviceAttendanceStatus(models.Model):
+    COMPLETED = "completed"
+    FAILED = "failed"
+    STATUS_CHOICES = [(COMPLETED, "Completed"), (FAILED, "Failed")]
+
+    device = models.OneToOneField(Device, on_delete=models.CASCADE, related_name="manual_attendance_status")
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES)
+    message = models.CharField(max_length=255, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
 
 
 def cms_choices(*values):

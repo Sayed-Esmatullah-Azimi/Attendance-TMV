@@ -12,7 +12,7 @@ from zk.user import User
 from .fingerprint_config import template_context
 from .fingerprint_service import template_key
 from .models import (
-    AutoFetchDeviceStatus, Branch, Device, DeviceEnrollment, Employee, EmployeeTransfer, FingerprintTemplate,
+    AutoFetchDeviceStatus, Branch, CMSImportBaseline, Department, Device, DeviceEnrollment, Employee, EmployeeTransfer, FingerprintTemplate,
     GlobalFingerSlotConfiguration,
 )
 from .transfer_devices import digest
@@ -127,6 +127,31 @@ class TerminalCase(TestCase):
 
 
 class TransferTests(TerminalCase):
+    def test_copy_rebinds_verified_pre_cms_source_to_exact_employee_id(self):
+        link = DeviceEnrollment.objects.get(pk=self.keys[0])
+        old = link.employee
+        old.first_name, old.last_name = "Sayed Wazir", "Hashimi"
+        old.save(update_fields=["first_name", "last_name"])
+        user = self.first.people[81]
+        user.name = "Sayed Wazir Hashimi"
+        link.verified_pin, link.verified_uid, link.verified_name = user.user_id, user.uid, user.name
+        link.save(update_fields=["verified_pin", "verified_uid", "verified_name"])
+        department = Department.objects.create(branch=self.branch, department_name="CMS Unit")
+        cms = Employee.objects.create(pk=181, first_name="Sayed Wazir", last_name="CMS",
+                                      branch=self.branch, department=department, position="Director")
+        CMSImportBaseline.objects.create(table="employees", record_id=cms.pk, field_digests={})
+        self.post("connect", device=self.source.pk, source=True)
+        preview = self.preview()
+        self.assertEqual(preview["counts"]["ready"], 1, preview)
+        link.refresh_from_db()
+        self.assertEqual(link.employee_id, cms.pk)
+        result = self.finish()
+        self.assertEqual(result["counts"]["successful"], 1, result)
+        cms.refresh_from_db()
+        self.assertEqual((cms.department_id, cms.position), (department.pk, "Director"))
+        self.assertFalse(DeviceEnrollment.objects.filter(employee=old).exists())
+        self.assertEqual(DeviceEnrollment.objects.get(device=self.target, user_id="181").employee_id, cms.pk)
+
     def test_copy_and_synchronized_copy(self):
         self.assertContains(self.client.get(reverse("employee_transfer")), "Employee Transfer")
         roster = self.post("connect", device=self.source.pk, source=True)

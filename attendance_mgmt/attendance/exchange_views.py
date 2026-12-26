@@ -63,7 +63,12 @@ def device_download(request, device_id):
         if action in ("inspect", "employees"):
             try:
                 if action == "employees" or request.POST.get("selection") == "all":
-                    data = download_picker.open_roster(request.user, device, service.check_device, service.roster)
+                    scoped = "department" in request.POST or "branch" in request.POST
+                    branch, dept = destination(request.POST) if scoped else (None, None)
+                    data = download_picker.open_roster(
+                        request.user, device, service.check_device, service.roster,
+                        department_id=dept.pk if dept else None, branch_id=branch.pk if branch else None,
+                    )
                     if action == "employees":
                         return JsonResponse(data)
                     ticket = download_picker.validate(data["ticket"], request.user, device)
@@ -79,19 +84,39 @@ def device_download(request, device_id):
             options = {"branch": branch.pk, "department": dept.pk, "fill_missing": True}
             if action == "selected" or "ticket" in request.POST:
                 ticket = download_picker.validate(request.POST.get("ticket", ""), request.user, device)
-                indexes = (list(range(len(ticket["rows"]))) if action == "start"
-                           else json.loads(request.POST.get("selected", "[]")))
+                if ticket.get("department") is not None and (ticket["department"] != dept.pk
+                        or ticket.get("branch") != branch.pk):
+                    raise Conflict("Destination changed. Browse employees for this department again.")
+                scope = "all" if action == "start" else request.POST.get("scope", "selected")
+                groups = ticket.get("groups", [])
+                reasons = ticket.get("reasons", [])
+                if (len(groups) != len(ticket["rows"]) or len(reasons) != len(groups)
+                        or scope not in ("all", "new", "selected")):
+                    raise Conflict("Employee list expired. Browse the device again.")
+                if scope == "all":
+                    indexes = [index for index, group in enumerate(groups) if group in ("existing", "new")]
+                    options["excluded"] = [dict(pin=ticket["rows"][index][0], name=ticket["rows"][index][1],
+                                                reason=reasons[index])
+                                           for index, group in enumerate(groups) if group == "review"]
+                elif scope == "new":
+                    indexes = [index for index, group in enumerate(groups) if group == "new"]
+                else:
+                    indexes = json.loads(request.POST.get("selected", "[]"))
                 if (not isinstance(indexes, list) or not indexes or
                         any(type(i) is not int or not 0 <= i < len(ticket["rows"]) for i in indexes)):
                     raise Conflict("Select employees from the current device list.")
                 chosen = {ticket["hashes"][i]: ticket["rows"][i] for i in sorted(set(indexes))}
                 reassign = request.POST.get("reassign") == "1"
+                if reassign and ticket.get("department") is not None:
+                    raise Conflict("Existing employees keep their original department.")
                 if reassign and not request.user.has_perm("attendance.change_employee"):
                     raise PermissionDenied
                 stamps = {ticket["hashes"][i]: ticket["stamps"][i] for i in indexes}
                 options.update(essential=True, session=ticket["nonce"], selected=chosen, stamps=stamps,
+                               scope=scope,
                                reassign=reassign, include_fingers=request.POST.get("include_fingers", "1") != "0",
-                               expected_identity=ticket["identity"])
+                               expected_identity=ticket["identity"],
+                               exact_hierarchy=ticket.get("department") is not None)
             elif "identity" in request.POST:
                 options["expected_identity"] = request.POST["identity"]
             job = service.start_download(request.user, device, options)
@@ -126,7 +151,10 @@ def retry_download(job):
                    retry_of=str(job.pk), expected_identity=job.options["identity"])
     if job.options.get("essential"):
         options.update(essential=True, include_fingers=job.options.get("include_fingers", True),
-                       reassign=job.options.get("reassign", False))
+                       reassign=job.options.get("reassign", False),
+                       exact_hierarchy=job.options.get("exact_hierarchy", False))
+        if job.options.get("excluded"):
+            options["excluded"] = job.options["excluded"]
     return service.start_download(job.operator, job.source, options, retry_entries=entries)
 
 

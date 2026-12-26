@@ -13,7 +13,7 @@ from zk.user import User
 
 from . import department_copy, download_credentials, download_picker, fingerprint_evidence as evidence, fingerprint_recovery, roles, transfer_service
 from .branch_assignments import INACTIVE, batch_memberships
-from .exchange_archive import (Directory, DownloadBatch, NeedsReview, algorithm, collect, decrypt, download,
+from .exchange_archive import (Directory, DownloadBatch, NeedsReview, OutsideHierarchy, algorithm, collect, decrypt, download,
                                identity_stamp, source_stamp, unpack, describe_samples, destination)
 from .download_people import commit_people
 from .fingerprint_device import DeviceBusy, exclusive_device
@@ -25,7 +25,7 @@ from .transfer_devices import (Conflict, Disconnected, Incomplete, Unsupported, 
 
 BUSY = ("Counting", "Scanning", "Checking", "Running", "Downloading")
 RETRY = ("Failed", "Partial", "Offline", "Busy")
-BLOCKED = ("Conflict", "Unsupported", "Needs Review", "Genuine Conflict")
+BLOCKED = ("Conflict", "Unsupported", "Needs Review", "Genuine Conflict", "Outside Hierarchy")
 
 
 def allowed(user):
@@ -97,6 +97,8 @@ def entry_for(job, t, directory, user, choice=None):
         if link and link.registration_status == "Verified":
             entry.detail["verified"] = True
             entry.detail["archive"] = link.pk
+    except OutsideHierarchy as exc:
+        entry.status, entry.message = "Outside Hierarchy", str(exc)
     except NeedsReview as exc:
         entry.status, entry.message = "Needs Review", str(exc)
         entry.detail["candidates"] = {str(pk): reasons for pk, reasons in exc.candidates.items()}
@@ -106,7 +108,7 @@ def entry_for(job, t, directory, user, choice=None):
 
 
 def roster(job, t, directory=None):
-    directory = directory or Directory(t)
+    directory = directory or Directory(t, job.options.get("department") if job and job.options.get("exact_hierarchy") else None)
     rows = [entry_for(job, t, directory, u) for u in t.by_uid.values()]
     names = Counter(" ".join(r.name.casefold().split()) for r in rows)
     seen = Counter(r.employee_id for r in rows if r.employee_id)
@@ -135,7 +137,7 @@ def timed(job, name):
         metrics[name] = metrics.get(name, 0) + round((monotonic() - started) * 1000)
 
 
-def read_fingers(job, t, authorized, verify=None, *, index=None, expected=None):
+def read_fingers(job, t, authorized, verify=None, *, index=None, expected=None, allow_mixed_bulk=False):
     label = "Verifying fingerprints" if verify is not None else "Retrieving fingerprints"
     stage(job, label, 0, len(authorized) if verify is not None or authorized != set(t.by_uid) else 0)
     last = monotonic()
@@ -167,7 +169,7 @@ def read_fingers(job, t, authorized, verify=None, *, index=None, expected=None):
     # Only use a bulk second read if both passes authorize the entire directory.
     with timed(job, "verification" if verify is not None else "retrieval"):
         return collect(t, authorized, proceed, verify=verify, index=index, expected=expected,
-                       advance=advance if essential else None)
+                       advance=advance if essential else None, allow_mixed_bulk=allow_mixed_bulk)
 
 
 def inspect_source(device):
@@ -296,7 +298,8 @@ def check_counts(job, t):
 
 
 def read_source(job, t, entries, serial):
-    directory = Directory(t)
+    scope = job.options.get("department") if job.options.get("exact_hierarchy") else None
+    directory = Directory(t, scope)
     selected = {}
     for entry in entries:
         user = t.by_uid.get(entry.key)
@@ -322,14 +325,20 @@ def read_source(job, t, entries, serial):
         authorized = set(selected)
     selective = len(authorized) != len(t.users) or authorized != set(t.by_uid)
     essential = job.options.get("essential")
-    positions = {} if essential and selective and evidence.ranged_reader(t.connection) else None
-    first = read_fingers(job, t, authorized, index=positions)
+    # An explicit All Users selection covering nearly the whole unambiguous
+    # roster can use the terminal's fast directory read. Never retain or save
+    # templates belonging to the excluded users.
+    mixed_bulk = bool(essential and job.options.get("scope") == "all" and t.users
+                      and len(t.by_uid) == len(t.users)
+                      and len(authorized) * 100 >= len(t.users) * 85)
+    positions = {} if essential and selective and not mixed_bulk and evidence.ranged_reader(t.connection) else None
+    first = read_fingers(job, t, authorized, index=positions, allow_mixed_bulk=mixed_bulk)
     if not guard(job):
         return
     stage(job, "Rechecking employee identity")
     with timed(job, "roster_recheck"):
         t.refresh(roster_only=True)
-    directory = Directory(t)
+    directory = Directory(t, scope)
     for uid in authorized - set(selected):
         if uid not in t.by_uid or not entry_for(job, t, directory, t.by_uid[uid]).employee_id:
             raise Conflict("Directory authorization changed.")
@@ -354,7 +363,7 @@ def read_source(job, t, entries, serial):
     elif essential and not any(group.slots for group in first.values()):
         second = first
     else:
-        second = read_fingers(job, t, authorized, first, expected=positions)
+        second = read_fingers(job, t, authorized, first, expected=positions, allow_mixed_bulk=mixed_bulk)
     if not guard(job):
         return
     if terminal_identity(t.connection) != t.identity:
@@ -396,7 +405,7 @@ def read_source(job, t, entries, serial):
             # A batch readback failure rolls back the whole chunk. Isolate
             # the bad registration without reading the physical terminal again.
             t.assignments = list(DeviceEnrollment.objects.filter(device=t.device).select_related('employee__terminal_profile'))
-            directory = Directory(t)
+            directory = Directory(t, scope)
             for entry in chunk:
                 entry.refresh_from_db()
                 try:
@@ -581,6 +590,8 @@ def process(job, device, entries):
     with exclusive_device(f"attendance-{device.pk}"), locked(device), connected(
             device, roster_only=bool(job.source_id)) as (t,):
         t.recovery = recovery
+        if job.options.get("department_copy"):
+            t.department_ids = department_copy.descendant_departments(job.options["department"])
         serial = check_device(t)
         if job.state == "Downloading":
             download_all(job, t, serial)

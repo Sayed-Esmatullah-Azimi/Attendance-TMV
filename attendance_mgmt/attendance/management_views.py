@@ -291,7 +291,11 @@ def department_tree(departments, selected, members):
     return nodes
 
 
-def department_path(department, branch_id=None):
+def department_path(department, branch_id=None, lookup=None):
+    if lookup is None and department is not None and department.parent_department_id is not None:
+        lookup = Department.objects.only(
+            "department_name", "branch_id", "parent_department_id",
+        ).in_bulk()
     path = []
     seen = set()
     current = department
@@ -300,7 +304,9 @@ def department_path(department, branch_id=None):
         if branch_id and current.branch_id not in (None, branch_id):
             break
         path.append(current.department_name)
-        current = Department.objects.filter(pk=current.parent_department_id).first() if current.parent_department_id is not None else None
+        if current.parent_department_id is None:
+            break
+        current = lookup.get(current.parent_department_id) if lookup is not None else None
     return " / ".join(reversed(path))
 
 
@@ -338,7 +344,8 @@ def departments(request):
     groups = department_groups(branch_list, grouped, members, selected, selected_branch)
     return render(request, "management/departments.html", {
         "groups": groups, "selected": selected, "selected_branch": selected_branch,
-        "selected_path": department_path(selected, selected_branch.pk if selected_branch else None),
+        "selected_path": department_path(selected, selected_branch.pk if selected_branch else None,
+                                         {item.pk: item for item in items}),
     })
 
 

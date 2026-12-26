@@ -9,9 +9,6 @@
                 <h3>Destination Department</h3>
                 {% include "management/department_tree.html" %}
                 <strong data-path></strong>
-                {% if perms.attendance.change_employee %}
-                <label data-move hidden><input type="checkbox"> Reassign existing employees to this department</label>
-                {% endif %}
             </section>
             {% for key, label in panels %}
             <section data-panel="{{ key }}">

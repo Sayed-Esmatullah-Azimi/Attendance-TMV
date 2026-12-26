@@ -72,6 +72,8 @@ def reasons_for(entry):
 def selection_summary(job, review):
     busy = job.state in BUSY
     changed = job.options.get("changed", [])
+    excluded = job.options.get("excluded", [])
+    excluded_outside = sum(row["reason"].startswith("Employee ID exists outside") for row in excluded)
     total = len(job.options.get("selected", ())) or job.entries.count()
     counts, details = Counter(), []
     if busy:
@@ -81,8 +83,12 @@ def selection_summary(job, review):
     else:
         for entry in job.entries.all():
             saved = entry.detail.get("saved", entry.status in (*SAVED, "Already Saved"))
-            if not saved and (entry.status in FAILED or entry.status == "Needs Review"):
+            if not saved and (entry.status in FAILED or entry.status == "Needs Review" or
+                              (job.options.get("exact_hierarchy") and entry.status in (
+                                  "Conflict", "Genuine Conflict", "Unsupported"))):
                 counts["failed"] += 1
+            if entry.status == "Outside Hierarchy":
+                counts["outside"] += 1
             if saved:
                 counts["fingers"] += entry.fingerprints
                 counts["pending_slots"] += entry.detail.get("pending_slots", 0)
@@ -114,6 +120,7 @@ def selection_summary(job, review):
                 details.append(dict(pin=entry.pin, name=entry.name, reason=" ".join(notes)))
         if review:
             details.extend(dict(pin=pin, name=name, reason=reason) for pin,name,reason in changed)
+            details.extend(excluded)
             if job.message and not details:
                 details.append(dict(pin="", name="", reason=job.message))
     committed = counts["new"] + counts["updated"] + counts["unchanged"]
@@ -130,6 +137,8 @@ def selection_summary(job, review):
         elapsed=int(((timezone.now() if busy else job.updated) - job.created).total_seconds()),
         total=total, processed=max(0, total-counts["Pending"]) if not busy or job.options.get("listed") else 0,
         created=counts["new"], updated=counts["updated"], unchanged=counts["unchanged"],
+        outside=counts["outside"],
+        excluded_outside=excluded_outside, unresolved=len(excluded) - excluded_outside,
         fingerprints=counts["fingers"], skipped=missing-failures, failed=failures, kept=counts["kept"],
         pending_slots=counts["pending_slots"], verified_slots=counts["verified_slots"],
         downloaded=placed, message=job.message if not busy else "",

@@ -49,7 +49,7 @@ def release(nonce):
         session[0].close()
 
 
-def open_roster(operator, device, check_device, roster):
+def open_roster(operator, device, check_device, roster, *, department_id=None, branch_id=None):
     if Device.objects.filter(ip=device.ip).exclude(pk=device.pk).exists():
         raise Conflict("Duplicate terminal address.")
     nonce = uuid4().hex
@@ -59,8 +59,9 @@ def open_roster(operator, device, check_device, roster):
         terminal, = stack.enter_context(connected(device, roster_only=True, projection=Identity))
         check_device(terminal)
         rows = [[u.user_id, u.name] for u in terminal.users]
-        directory = Directory(terminal)
-        job = EmployeeExchange(source=device, operator=operator, options={"essential": True})
+        directory = Directory(terminal, department_id)
+        job = EmployeeExchange(source=device, operator=operator, options={"essential": True,
+            "exact_hierarchy": department_id is not None, "department": department_id})
         indexed = {entry.key: entry for entry in roster(job, terminal, directory)}
         counts = dict(FingerprintTemplate.objects.filter(enrollment__device=device, enrollment__active=True)
                       .order_by().values("enrollment_id").annotate(n=Count("pk")).values_list("enrollment_id", "n"))
@@ -68,7 +69,7 @@ def open_roster(operator, device, check_device, roster):
         for user in terminal.users:
             entry = indexed.get(user.uid)
             stamps.append(entry.stamp if entry else "")
-            if not entry or entry.status in ("Needs Review", "Genuine Conflict"):
+            if not entry or entry.status in ("Needs Review", "Genuine Conflict", "Outside Hierarchy"):
                 info.append(dict(group="review", reason=entry.message if entry else "Missing PIN or duplicate UID."))
             elif entry.employee_id:
                 person = directory.people[entry.employee_id]
@@ -77,7 +78,10 @@ def open_roster(operator, device, check_device, roster):
             else:
                 info.append(dict(group="new"))
         ticket = signing.dumps(dict(owner=operator.pk, device=device.pk, nonce=nonce, stamps=stamps,
+                                    department=department_id, branch=branch_id,
                                     identity=terminal.identity, rows=rows,
+                                    groups=[item["group"] for item in info],
+                                    reasons=[item.get("reason", "") for item in info],
                                     hashes=[row_key(u) for u in terminal.users]), salt=SALT, compress=True)
         # No persistent roster or unselected biometric data.
         terminal.assignments = []

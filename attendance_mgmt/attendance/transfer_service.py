@@ -3,9 +3,12 @@ from collections import Counter
 from django.db import transaction
 
 from . import fingerprint_evidence as evidence, roles
+from .branch_assignments import reconcile
+from .exchange_archive import Directory
 from .fingerprint_config import template_context
 from .fingerprint_service import EnrollmentProblem, pin_key, template_key
-from .models import DeviceEnrollment, EmployeeTransfer, TransferItem
+from .models import DeviceEnrollment, Employee, EmployeeTransfer, TransferItem
+from .registration_sync import rebind_verified
 from .transfer_devices import Conflict, Incomplete, Unsupported, connected, digest, profile
 
 
@@ -202,9 +205,47 @@ def failure(item, error):
     record(item, status, reason)
 
 
+def synchronize_source_owners(source, keys):
+    """Correct corroborated pre-CMS links before a device transfer preview."""
+    possible = {}
+    for link in source.assignments:
+        pin = link.user_id or ""
+        if (link.pk in keys and pin.isascii() and pin.isdecimal() and len(pin) <= 19
+                and str(int(pin)) == pin and int(pin) != link.employee_id):
+            possible[link.pk] = int(pin)
+    if not possible:
+        return set()
+    candidates = Employee.objects.in_bulk(set(possible.values()))
+    if not candidates:
+        return set()
+    directory = Directory(source)
+    blocked, changed = set(), set()
+    for link in source.assignments:
+        pk = possible.get(link.pk)
+        if pk not in candidates:
+            continue
+        person = candidates[pk]
+        user = source.by_uid.get(link.uid)
+        try:
+            if not user or source.owner(link) != user or not directory.legacy_rebind(user, link, person):
+                raise Conflict("Verified device registration belongs to a different employee ID.")
+            old = rebind_verified(source, [(link, person)])
+            changed.update(old)
+            changed.add(person.pk)
+        except Conflict:
+            blocked.add(link.pk)
+            link.refresh_from_db()
+    if changed:
+        reconcile(employee_ids=changed)
+        source.assignments = list(DeviceEnrollment.objects.filter(device=source.device).select_related(
+            "employee__branch", "employee__department", "employee__terminal_profile"))
+    return blocked
+
+
 def preview(operator, source, target, operation, keys, identities):
     if identities != [source.identity, target.identity]:
         raise Conflict("Terminal identity changed. Reconnect both devices.")
+    blocked = synchronize_source_owners(source, keys)
     job = EmployeeTransfer(operator=operator, operation=operation, source=source.device,
                            destination=target.device, identities=digest(*identities))
     items = []
@@ -218,6 +259,8 @@ def preview(operator, source, target, operation, keys, identities):
                             pin=assignment.user_id or "", name=str(assignment.employee), uid=assignment.uid,
                             fingerprint_count=len(source.templates.get(assignment.uid, {})))
         try:
+            if assignment.pk in blocked:
+                raise Conflict("Verified device registration belongs to a different employee ID.")
             if selected[assignment.employee_id] > 1:
                 raise Conflict("Choose one source registration per employee.")
             user, slots, cipher, stamp, existing, uid, row, present = plan(operator, job, item, source, target)

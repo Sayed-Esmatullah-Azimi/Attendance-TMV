@@ -1,8 +1,6 @@
 from django.http import HttpResponse
-from django.db.models import Count, OuterRef, Q
-from django.db.models.functions import Coalesce
 from django.shortcuts import render, redirect
-from .models import BranchAssignment, Device, APIUser, LocalIP
+from .models import AutoFetchDeviceStatus, Device, DeviceAttendanceStatus, DeviceConnectionStatus, APIUser, LocalIP
 from zk import ZK
 from zk.exception import ZKErrorConnection, ZKErrorResponse, ZKNetworkError
 from datetime import datetime, timedelta
@@ -94,22 +92,81 @@ def index(request):
     if not request.user.is_authenticated:
         return redirect(f"{'/admin'}?next={request.path}")
 
-    devices_list = Device.objects.select_related("branch").order_by("branch__branch_name", "branch_id", "name", "pk")
-    if request.user.has_perms(("attendance.view_employee", "attendance.view_deviceenrollment")):
-        local_counts = BranchAssignment.objects.filter(device_id=OuterRef("pk"), active=True).values(
-            "device_id"
-        ).annotate(total=Count("pk")).values("total")
-        devices_list = devices_list.annotate(
-            employee_count=Count("enrollments__employee_id", filter=Q(enrollments__active=True), distinct=True)
-            + Coalesce(local_counts, 0)
+    devices_list = list(Device.objects.select_related("branch").only(
+        "id", "name", "ip", "branch_id", "branch__branch_name"
+    ).order_by("branch__branch_name", "branch_id", "name", "pk"))
+    device_ids = [device.pk for device in devices_list]
+    manual_statuses = {
+        row["device_id"]: row for row in DeviceConnectionStatus.objects.filter(
+            device_id__in=device_ids
+        ).values("device_id", "status", "message", "checked_at")
+    }
+    scheduled_statuses = {
+        row["device_id"]: row for row in AutoFetchDeviceStatus.objects.filter(
+            device_id__in=device_ids,
+        ).values("device_id", "connection_status", "fetch_status", "last_error_message", "updated_at")
+    }
+    manual_fetch_statuses = {
+        row["device_id"]: row for row in DeviceAttendanceStatus.objects.filter(
+            device_id__in=device_ids
+        ).values("device_id", "status", "message", "updated_at")
+    }
+    connected_count = 0
+    for device in devices_list:
+        manual = manual_statuses.get(device.pk)
+        scheduled = scheduled_statuses.get(device.pk)
+        scheduled_connection = scheduled and scheduled["connection_status"] in (
+            AutoFetchDeviceStatus.STATUS_CONNECTED,
+            AutoFetchDeviceStatus.STATUS_DISCONNECTED,
+            AutoFetchDeviceStatus.STATUS_FAILED,
+            AutoFetchDeviceStatus.STATUS_TIMEOUT,
+        )
+        if scheduled_connection and (not manual or scheduled["updated_at"] > manual["checked_at"]):
+            device.connection_state = (
+                "disconnected" if scheduled["connection_status"] == AutoFetchDeviceStatus.STATUS_TIMEOUT
+                else scheduled["connection_status"]
+            )
+            device.connection_message = scheduled["last_error_message"] if device.connection_state != "connected" else ""
+        elif manual:
+            device.connection_state = manual["status"]
+            device.connection_message = manual["message"]
+        else:
+            device.connection_state = "waiting"
+            device.connection_message = ""
+        connected_count += device.connection_state == "connected"
+        manual_fetch = manual_fetch_statuses.get(device.pk)
+        scheduled_fetch = scheduled and scheduled["fetch_status"] in (
+            AutoFetchDeviceStatus.STATUS_FETCHED,
+            AutoFetchDeviceStatus.STATUS_FAILED,
+            AutoFetchDeviceStatus.STATUS_FETCHING,
+            AutoFetchDeviceStatus.STATUS_TIMEOUT,
+        )
+        if scheduled_fetch and (not manual_fetch or scheduled["updated_at"] > manual_fetch["updated_at"]):
+            device.fetch_state = {
+                AutoFetchDeviceStatus.STATUS_FETCHED: "completed",
+                AutoFetchDeviceStatus.STATUS_FAILED: "failed",
+                AutoFetchDeviceStatus.STATUS_FETCHING: "fetching",
+                AutoFetchDeviceStatus.STATUS_TIMEOUT: "failed",
+            }[scheduled["fetch_status"]]
+            device.fetch_message = scheduled["last_error_message"] if device.fetch_state == "failed" else ""
+        elif manual_fetch:
+            device.fetch_state = manual_fetch["status"]
+            device.fetch_message = manual_fetch["message"]
+        else:
+            device.fetch_state = "not_fetched"
+            device.fetch_message = ""
+        device.status_state = (
+            "offline" if device.connection_state in ("disconnected", "failed")
+            else "ready" if device.connection_state == "connected" and device.fetch_state == "not_fetched"
+            else device.fetch_state
         )
     api_user = APIUser.objects.first()
-    localIP = LocalIP.objects.first()
     context = {
         "device_list": devices_list,
         "api_user": api_user,
-        "localIP": localIP,
         "today": timezone.localdate(),
+        "device_port": DEVICE_PORT,
+        "connected_count": connected_count,
     }
     return render(request, "index.html", context)
 
@@ -200,6 +257,10 @@ def check_connection(request):
         with exclusive_device(f"attendance-{device.pk}"), locked(device):
             device_conn = _connect_to_device(device)
             try:
+                DeviceConnectionStatus.objects.update_or_create(
+                    device=device,
+                    defaults={"status": DeviceConnectionStatus.CONNECTED, "message": ""},
+                )
                 return JsonResponse({"device_id": device.pk, "success": True, "status": "Connected",
                                      "message": "Device connected successfully."})
             finally:
@@ -217,7 +278,35 @@ def check_connection(request):
         state, message = "Disconnected", "Connection closed by the terminal."
     except Exception:
         state, message = "Failed", "Connection failed. Check device authentication and settings."
+    if state != "Busy":
+        DeviceConnectionStatus.objects.update_or_create(
+            device=device,
+            defaults={
+                "status": DeviceConnectionStatus.DISCONNECTED if state in ("Offline", "Disconnected")
+                          else DeviceConnectionStatus.FAILED,
+                "message": message[:255],
+            },
+        )
     return JsonResponse({"device_id": key, "success": False, "status": state, "message": message}, status=503)
+
+
+def record_device_fetch_status(request, device_id):
+    if request.method != "POST":
+        return JsonResponse({"error": "Method not allowed."}, status=405)
+    if not request.user.is_authenticated:
+        return JsonResponse({"error": "Authentication required."}, status=403)
+    status = request.POST.get("status")
+    if status not in (DeviceAttendanceStatus.COMPLETED, DeviceAttendanceStatus.FAILED):
+        return JsonResponse({"error": "Invalid fetch status."}, status=400)
+    try:
+        device = Device.objects.only("pk").get(pk=device_id)
+    except Device.DoesNotExist:
+        return JsonResponse({"error": "Device not found."}, status=404)
+    DeviceAttendanceStatus.objects.update_or_create(
+        device=device,
+        defaults={"status": status, "message": request.POST.get("message", "")[:255]},
+    )
+    return JsonResponse({"success": True, "status": status})
 
 
 def fetch_attendance(request):
@@ -247,6 +336,10 @@ def fetch_attendance(request):
             device = Device.objects.get(id=device_id)
             with exclusive_device(f"attendance-{device.pk}", wait=True):
                 filtered_logs = _fetch_attendance_logs(device, start_date, end_date)
+            DeviceConnectionStatus.objects.update_or_create(
+                device=device,
+                defaults={"status": DeviceConnectionStatus.CONNECTED, "message": ""},
+            )
         else:
             if conn is None:
                 return JsonResponse({
@@ -282,13 +375,25 @@ def fetch_attendance(request):
 
     except Exception as e:
         message = _format_device_error(e)
+        connection_status = None
+        if device_id and "device" in locals():
+            if isinstance(e, (ZKNetworkError, OSError, ZKErrorConnection)):
+                connection_status = DeviceConnectionStatus.DISCONNECTED
+            elif isinstance(e, ZKErrorResponse):
+                connection_status = DeviceConnectionStatus.FAILED
+            if connection_status:
+                DeviceConnectionStatus.objects.update_or_create(
+                    device=device,
+                    defaults={"status": connection_status, "message": message[:255]},
+                )
         return JsonResponse({
             "status": "failed",
             "success": False,
             "failed": True,
             "message": message,
             "device_id": int(device_id) if device_id else None,
-            "error": message
+            "error": message,
+            "connection_status": connection_status,
         }, status=500)
 
     finally:
