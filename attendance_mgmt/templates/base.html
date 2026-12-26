@@ -5,30 +5,23 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{% block title %}Attendance Management{% endblock %}</title>
+    {% include "includes/theme_bootstrap.html" %}
     <link rel="stylesheet" href="{% static 'dist/output.css' %}">
     <link rel="stylesheet" href="{% static 'css/management.css' %}?v=3">
     <link rel="stylesheet" href="{% static 'css/task-navigation.css' %}">
     <link rel="stylesheet" href="{% static 'css/record-actions.css' %}">
     {% include "includes/alerts.html" %}
     <script src="{% static 'js/navigation-drawer.js' %}" defer></script>
+    <script src="{% static 'js/theme.js' %}" defer></script>
+    <script src="{% static 'js/header-menus.js' %}" defer></script>
     {% block style %} {% endblock %}
+    <link rel="stylesheet" href="{% static 'css/design-system.css' %}">
 </head>
 <body class="{% block body_class %}{% endblock %}">
     <a class="skip-link" href="#main-content">Skip to content</a>
     <div class="main">
         <div id="content" class="app-shell">
-            <aside class="app-sidebar">
-                <a class="app-brand" href="/">
-                    <span class="brand-mark" aria-hidden="true">
-                        <svg viewBox="0 0 24 24" role="img">
-                            <path d="M8.5 3.75A5.25 5.25 0 0 0 3.25 9v2.15a.75.75 0 0 0 1.5 0V9a3.75 3.75 0 0 1 7.5 0v6.2a2.05 2.05 0 0 0 4.1 0V9a7.85 7.85 0 0 0-1.02-3.88.75.75 0 1 0-1.3.74c.54.94.82 2.02.82 3.14v6.2a.55.55 0 0 1-1.1 0V9a5.25 5.25 0 0 0-5.25-5.25Zm0 3A2.25 2.25 0 0 0 6.25 9v4.15a5.1 5.1 0 0 0 5.1 5.1.75.75 0 0 0 0-1.5 3.6 3.6 0 0 1-3.6-3.6V9a.75.75 0 0 1 1.5 0v4.1a2.1 2.1 0 0 0 2.1 2.1.75.75 0 0 0 0-1.5.6.6 0 0 1-.6-.6V9A2.25 2.25 0 0 0 8.5 6.75Z"/>
-                            <path d="M18.1 4.2a.85.85 0 1 0 0-1.7.85.85 0 0 0 0 1.7Z"/>
-                        </svg>
-                    </span>
-                    <span>
-                        <strong>AttendFlow</strong>
-                    </span>
-                </a>
+            <aside class="app-sidebar" id="app-sidebar">
                 <nav class="side-nav task-nav" aria-label="Main navigation">
                     {% include "management/navigation.html" %}
                 </nav>
@@ -36,16 +29,21 @@
 
             <section class="app-panel">
                 <header class="topbar">
-                    <a class="workspace-mobile-brand" href="/">AttendFlow</a>
+                    <div class="topbar-location">
+                        <button class="sidebar-toggle" type="button" data-sidebar-toggle aria-controls="app-sidebar" aria-expanded="true" aria-label="Collapse sidebar" title="Collapse sidebar"><span aria-hidden="true">☰</span></button>
+                        <a class="header-brand" href="/" aria-label="AttendFlow home">
+                            <img class="official-logo logo-color" src="{% static 'images/maarif-logo.png' %}" alt="">
+                            <img class="official-logo logo-light" src="{% static 'images/maarif-logo-light.png' %}" alt="">
+                            <strong>AttendFlow</strong>
+                        </a>
+                        <span class="breadcrumb-trail">Workspace <span aria-hidden="true">/</span> <strong data-current-page>Overview</strong></span>
+                    </div>
                     <div class="topbar-actions">
-                        <div class="theme-switcher" aria-label="Theme preference">
-                            <button type="button" data-theme-choice="light">Light</button>
-                            <button type="button" data-theme-choice="dark">Dark</button>
-                            <button type="button" data-theme-choice="auto">Auto</button>
-                        </div>
+                        {% include "includes/theme_switcher.html" %}
+                        {% include "includes/account_menu.html" %}
                     </div>
                     <button class="navigation-trigger" type="button" data-nav-open="workspace-navigation"
-                            aria-controls="workspace-navigation" aria-haspopup="dialog" aria-expanded="false">Menu</button>
+                            aria-controls="workspace-navigation" aria-haspopup="dialog" aria-expanded="false" aria-label="Open navigation" title="Open navigation"><span aria-hidden="true">&#9776;</span></button>
                 </header>
                 <dialog class="navigation-drawer" data-nav-drawer id="workspace-navigation" aria-labelledby="workspace-navigation-title">
                     <div class="drawer-header">
@@ -55,11 +53,7 @@
                     <nav class="task-nav" aria-label="Main navigation">
                         {% include "management/navigation.html" %}
                     </nav>
-                    <div class="theme-switcher mobile-theme-switcher" aria-label="Theme preference">
-                        <button type="button" data-theme-choice="light">Light</button>
-                        <button type="button" data-theme-choice="dark">Dark</button>
-                        <button type="button" data-theme-choice="auto">Auto</button>
-                    </div>
+                    {% include "includes/theme_switcher.html" with mobile=True %}
                 </dialog>
                 <main class="app-panel-body" id="main-content" tabindex="-1">
                     {% if messages %}<ul class="workspace-messages" aria-live="polite">{% for message in messages %}<li class="{{ message.tags }}">{{ message }}</li>{% endfor %}</ul>{% endif %}
@@ -69,38 +63,6 @@
         </div>
     </div>
     <script>
-        (() => {
-            const storageKey = "attendflow-theme";
-            const root = document.documentElement;
-            const savedTheme = localStorage.getItem(storageKey) || "auto";
-
-            function applyTheme(theme) {
-                if (theme === "light" || theme === "dark") {
-                    root.dataset.theme = theme;
-                } else {
-                    root.dataset.theme = "auto";
-                }
-
-                document.querySelectorAll("[data-theme-choice]").forEach((button) => {
-                    const isActive = button.dataset.themeChoice === theme;
-                    button.classList.toggle("is-active", isActive);
-                    button.setAttribute("aria-pressed", isActive ? "true" : "false");
-                });
-            }
-
-            applyTheme(savedTheme);
-
-            document.addEventListener("DOMContentLoaded", () => {
-                document.querySelectorAll("[data-theme-choice]").forEach((button) => {
-                    button.addEventListener("click", () => {
-                        const theme = button.dataset.themeChoice;
-                        localStorage.setItem(storageKey, theme);
-                        applyTheme(theme);
-                    });
-                });
-            });
-        })();
-
         document.addEventListener("DOMContentLoaded", () => {
             const now = new Date();
             const today = [

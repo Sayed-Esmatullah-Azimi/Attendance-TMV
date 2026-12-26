@@ -19,10 +19,6 @@
             <h2 class="page-title">Devices</h2>
         </div>
         <div class="toolbar-actions">
-            {% url 'admin:attendance_device_branch_preview' as preview_url %}
-            {% if preview_url and user.is_staff and perms.attendance.change_device and perms.attendance.view_branch %}
-                <a class="btn btn-secondary" href="{{ preview_url }}">Review device branches</a>
-            {% endif %}
             {% if user.is_staff and perms.attendance.add_device %}<a class="btn btn-success" href="{% url 'admin:attendance_device_add' %}">Add device</a>{% endif %}
         </div>
     </div>

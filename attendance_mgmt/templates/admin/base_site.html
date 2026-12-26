@@ -6,27 +6,25 @@
 {% block branding %}
 <h1 id="site-name">
     <a href="{% url 'admin:index' %}">
-        <span class="admin-brand-mark" aria-hidden="true">A</span>
+        <img class="official-logo logo-color" src="{% static 'images/maarif-logo.png' %}" alt="Türkiye Maarif Foundation">
+        <img class="official-logo logo-light" src="{% static 'images/maarif-logo-light.png' %}" alt="">
         <span>
             <strong>AttendFlow</strong>
-            <small>Administration</small>
         </span>
     </a>
 </h1>
+{% if not user.is_authenticated %}{% include "includes/theme_switcher.html" %}{% endif %}
 {% if has_permission and is_nav_sidebar_enabled %}
     <button class="navigation-trigger" type="button" data-nav-open="admin-navigation"
-            aria-controls="admin-navigation" aria-haspopup="dialog" aria-expanded="false">Menu</button>
+            aria-controls="admin-navigation" aria-haspopup="dialog" aria-expanded="false" aria-label="Open navigation" title="Open navigation"><span aria-hidden="true">&#9776;</span></button>
 {% endif %}
 {% endblock %}
 
+{% block welcome-msg %}{% endblock %}
+
 {% block userlinks %}
-    {% if site_url %}<a href="{{ site_url }}">Back to workspace</a>{% endif %}
-    {% if user.has_usable_password %}<a href="{% url 'admin:password_change' %}">Change password</a>{% endif %}
-    <form id="logout-form" method="post" action="{% url 'admin:logout' %}">
-        {% csrf_token %}
-        <button type="submit">Log out</button>
-    </form>
-    {% include "admin/color_theme_toggle.html" %}
+    {% include "includes/theme_switcher.html" %}
+    {% include "includes/account_menu.html" %}
 {% endblock %}
 
 {% block content_title %}
@@ -40,10 +38,14 @@
 <link rel="stylesheet" href="{% static 'css/task-navigation.css' %}">
 <link rel="stylesheet" href="{% static 'css/admin-layout.css' %}">
 <link rel="stylesheet" href="{% static 'css/record-actions.css' %}">
+<link rel="stylesheet" href="{% static 'css/design-system.css' %}">
 {% endblock %}
 {% block extrahead %}
     {{ block.super }}
+    {% include "includes/theme_bootstrap.html" %}
     {% include "includes/alerts.html" %}
     <script src="{% static 'js/admin-alerts.js' %}?v=2" defer></script>
     <script src="{% static 'js/navigation-drawer.js' %}" defer></script>
+    <script src="{% static 'js/theme.js' %}" defer></script>
+    <script src="{% static 'js/header-menus.js' %}" defer></script>
 {% endblock %}

@@ -1,37 +1,25 @@
 {% if request.terminal_unit %}
 <div class="task-group">
     <p class="task-group-label">{{ request.terminal_unit.terminal_profile.get_role_display }}</p>
-    {% if perms.attendance.view_employee %}<a class="task-link" href="{% url 'employees' %}">Employees</a>{% endif %}
-    {% if request.terminal_unit.terminal_profile.role == "manager" and perms.attendance.view_autofetchdevicelog %}
-        <a class="task-link" href="/polls/">Attendance Logs</a>
-    {% endif %}
+    {% if perms.attendance.view_employee %}<a class="task-link" href="{% url 'employees' %}" title="Employees">{% include 'management/nav_icon.html' with icon='employees' %}<span class="nav-text">Employees</span></a>{% endif %}
+    {% if request.terminal_unit.terminal_profile.role == "manager" and perms.attendance.view_autofetchdevicelog %}<a class="task-link" href="/polls/" title="Attendance Logs">{% include 'management/nav_icon.html' with icon='logs' %}<span class="nav-text">Attendance Logs</span></a>{% endif %}
     <form method="post" action="{% url 'admin:logout' %}">{% csrf_token %}<button type="submit" class="btn btn-secondary">Log out</button></form>
 </div>
 {% else %}
 <div class="task-group">
     <p class="task-group-label">Attendance</p>
-    <a class="task-link" href="/" {% if request.path == '/' or request.path|slice:':9' == '/devices/' or request.path|slice:':18' == '/fetch-attendance/' %}aria-current="page"{% endif %}>Devices</a>
-    <a class="task-link" href="/polls/" {% if request.path|slice:':7' == '/polls/' %}aria-current="page"{% endif %}>Attendance Logs</a>
-    {% if perms.attendance.view_employeetransfer %}<a class="task-link" href="{% url 'employee_transfer' %}" {% if request.path|slice:':11' == '/transfers/' %}aria-current="page"{% endif %}>Employee Transfer</a>{% endif %}
+    <a class="task-link" href="/" title="Devices" {% if request.path == '/' or request.path|slice:':9' == '/devices/' or request.path|slice:':18' == '/fetch-attendance/' %}aria-current="page"{% endif %}>{% include 'management/nav_icon.html' with icon='devices' %}<span class="nav-text">Devices</span></a>
+    <a class="task-link" href="/polls/" title="Attendance Logs" {% if request.path|slice:':7' == '/polls/' %}aria-current="page"{% endif %}>{% include 'management/nav_icon.html' with icon='logs' %}<span class="nav-text">Attendance Logs</span></a>
+    {% if perms.attendance.view_employeetransfer %}<a class="task-link" href="{% url 'employee_transfer' %}" title="Employee Transfer" {% if request.path|slice:':11' == '/transfers/' %}aria-current="page"{% endif %}>{% include 'management/nav_icon.html' with icon='transfer' %}<span class="nav-text">Employee Transfer</span></a>{% endif %}
 </div>
 {% if perms.attendance.view_branch or perms.attendance.view_department or perms.attendance.view_employee or perms.attendance.import_cms and not user.is_staff %}
 <div class="task-group">
-<p class="task-group-label">Organization</p>
-{% if perms.attendance.view_branch %}
-    <a class="task-link" href="{% url 'branches' %}" {% if request.path|slice:':10' == '/branches/' %}aria-current="page"{% endif %}>Branches</a>
-{% endif %}
-{% if perms.attendance.view_department %}
-    <a class="task-link" href="{% url 'departments' %}" {% if request.path|slice:':13' == '/departments/' %}aria-current="page"{% endif %}>Departments</a>
-{% endif %}
-{% if perms.attendance.view_employee %}
-    <a class="task-link" href="{% url 'employees' %}" {% if request.path|slice:':11' == '/employees/' or request.path|slice:':14' == '/fingerprints/' %}aria-current="page"{% endif %}>Employees</a>
-{% endif %}
-{% if perms.attendance.import_cms and not user.is_staff %}
-    <a class="task-link" href="{% url 'cms_import' %}" {% if request.path == '/cms-import/' %}aria-current="page"{% endif %}>Import from CMS</a>
-{% endif %}
+    <p class="task-group-label">Organization</p>
+    {% if perms.attendance.view_branch %}<a class="task-link" href="{% url 'branches' %}" title="Branches" {% if request.path|slice:':10' == '/branches/' %}aria-current="page"{% endif %}>{% include 'management/nav_icon.html' with icon='branches' %}<span class="nav-text">Branches</span></a>{% endif %}
+    {% if perms.attendance.view_department %}<a class="task-link" href="{% url 'departments' %}" title="Departments" {% if request.path|slice:':13' == '/departments/' %}aria-current="page"{% endif %}>{% include 'management/nav_icon.html' with icon='departments' %}<span class="nav-text">Departments</span></a>{% endif %}
+    {% if perms.attendance.view_employee %}<a class="task-link" href="{% url 'employees' %}" title="Employees" {% if request.path|slice:':11' == '/employees/' or request.path|slice:':14' == '/fingerprints/' %}aria-current="page"{% endif %}>{% include 'management/nav_icon.html' with icon='employees' %}<span class="nav-text">Employees</span></a>{% endif %}
+    {% if perms.attendance.import_cms and not user.is_staff %}<a class="task-link" href="{% url 'cms_import' %}" title="Import from CMS" {% if request.path == '/cms-import/' %}aria-current="page"{% endif %}>{% include 'management/nav_icon.html' with icon='transfer' %}<span class="nav-text">Import from CMS</span></a>{% endif %}
 </div>
 {% endif %}
-{% if user.is_staff %}
-    <a class="task-link administration-entry" href="{% url 'admin:index' %}"{% if request.path == '/cms-import/' %} aria-current="location"{% endif %}>Administration</a>
-{% endif %}
+{% if user.is_staff %}<a class="task-link administration-entry" href="{% url 'admin:index' %}" title="Administration"{% if request.path == '/cms-import/' %} aria-current="location"{% endif %}>{% include 'management/nav_icon.html' with icon='admin' %}<span class="nav-text">Administration</span></a>{% endif %}
 {% endif %}

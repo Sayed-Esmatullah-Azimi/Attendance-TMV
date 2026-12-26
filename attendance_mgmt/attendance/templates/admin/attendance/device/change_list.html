@@ -1,8 +1,1 @@
 {% extends "admin/change_list.html" %}
-{% block object-tools-items %}
-    {% url 'admin:attendance_device_branch_preview' as preview_url %}
-    {% if preview_url and perms.attendance.change_device and perms.attendance.view_branch %}
-        <li><a href="{{ preview_url }}">Review device branches</a></li>
-    {% endif %}
-    {{ block.super }}
-{% endblock %}

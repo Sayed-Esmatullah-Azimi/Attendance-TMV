@@ -1,0 +1,8 @@
+<script>
+    try {
+        const saved = localStorage.getItem("attendflow-theme");
+        document.documentElement.dataset.theme = ["light", "dark", "maarif", "auto"].includes(saved) ? saved : "maarif";
+    } catch (_) {
+        document.documentElement.dataset.theme = "maarif";
+    }
+</script>
